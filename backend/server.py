@@ -1,6 +1,7 @@
 import os
 import csv
 import io
+import re
 import uuid
 import logging
 from datetime import datetime, timezone, timedelta
@@ -166,8 +167,9 @@ async def list_tools(user: dict = Depends(get_current_user),
     if business_unit:
         q["business_unit"] = business_unit
     if search:
-        q["$or"] = [{"name": {"$regex": search, "$options": "i"}},
-                    {"vendor": {"$regex": search, "$options": "i"}}]
+        safe = re.escape(search[:100])
+        q["$or"] = [{"name": {"$regex": safe, "$options": "i"}},
+                    {"vendor": {"$regex": safe, "$options": "i"}}]
     tools = await db.tools.find(q, {"_id": 0}).sort("created_at", -1).to_list(1000)
     return tools
 
@@ -628,7 +630,7 @@ app.include_router(api)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[os.environ.get("FRONTEND_URL", "*")],
+    allow_origins=[os.environ.get("FRONTEND_URL") or "http://localhost:3000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

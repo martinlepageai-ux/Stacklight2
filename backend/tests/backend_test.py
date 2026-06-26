@@ -360,6 +360,70 @@ class TestExports:
         assert r.content[:4] == b"%PDF"
 
 
+# ---------------- Security fixes (iteration 2) ----------------
+class TestSecurityFixes:
+    """Regex ReDoS mitigation + multi-tenant isolation + Bearer-first auth."""
+
+    def test_search_special_chars_no_crash(self, admin_client):
+        """Pathological/regex-special search inputs must return 200 quickly."""
+        payloads = ["(a+)+$", ".*", "[", "\\\\", "a" * 500, "(?:)", "((((((((((a))))))))))+"]
+        for p in payloads:
+            start = time.time()
+            r = admin_client.get(f"{BASE_URL}/api/tools", params={"search": p}, timeout=15)
+            elapsed = time.time() - start
+            assert r.status_code == 200, f"search='{p[:30]}' failed: {r.status_code} {r.text[:200]}"
+            assert isinstance(r.json(), list), f"search='{p[:30]}' did not return a list"
+            assert elapsed < 5.0, f"search='{p[:30]}' took {elapsed:.2f}s (possible ReDoS)"
+
+    def test_search_normal_substring_match(self, admin_client):
+        """Normal substring search should still match tool names/vendors case-insensitively."""
+        admin_client.post(f"{BASE_URL}/api/tools",
+                          json={**LOW_TOOL, "name": "TEST_SearchableTool_Zebra"})
+        r = admin_client.get(f"{BASE_URL}/api/tools", params={"search": "zebra"})
+        assert r.status_code == 200
+        names = [t["name"] for t in r.json()]
+        assert any("Zebra" in n for n in names), f"Expected Zebra match in {names}"
+
+    def test_bearer_token_works_without_cookie(self):
+        """Auth: Bearer token in header should work even with no cookie present."""
+        s = requests.Session()
+        login = s.post(f"{BASE_URL}/api/auth/login",
+                       json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
+        assert login.status_code == 200
+        token = login.json()["token"]
+        # Fresh request WITHOUT cookies, only Bearer header
+        r = requests.get(f"{BASE_URL}/api/auth/me",
+                         headers={"Authorization": f"Bearer {token}"})
+        assert r.status_code == 200
+        assert r.json()["user"]["email"] == ADMIN_EMAIL
+        assert r.json()["organization"]["org_id"]
+
+    def test_multitenant_isolation_tool_get(self, admin_client):
+        """A user in org A cannot read another org's tool by ID -> 404."""
+        # Admin (org A) creates a tool
+        cr = admin_client.post(f"{BASE_URL}/api/tools",
+                               json={**LOW_TOOL, "name": f"TEST_OrgA_{uuid.uuid4().hex[:6]}"})
+        assert cr.status_code == 200
+        tool_id = cr.json()["tool_id"]
+
+        # Register a new user in org B
+        suffix = uuid.uuid4().hex[:8]
+        reg = requests.post(f"{BASE_URL}/api/auth/register", json={
+            "email": f"TEST_orgB_{suffix}@example.com",
+            "password": "OrgB!Secret123",
+            "name": f"OrgB User {suffix}",
+            "org_name": f"TEST_OrgB_{suffix}",
+        })
+        assert reg.status_code == 200, reg.text
+        org_b_token = reg.json()["token"]
+
+        # Org B user attempts to fetch org A's tool
+        r = requests.get(f"{BASE_URL}/api/tools/{tool_id}",
+                         headers={"Authorization": f"Bearer {org_b_token}"})
+        assert r.status_code == 404, (
+            f"Cross-tenant access leaked! Got {r.status_code}: {r.text[:200]}")
+
+
 # ---------------- Team & Org ----------------
 class TestTeam:
     def test_invite_and_org_update(self, admin_client):

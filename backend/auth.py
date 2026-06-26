@@ -45,7 +45,7 @@ async def create_session(user_id: str) -> str:
 def set_session_cookie(response: Response, token: str):
     response.set_cookie(
         key="session_token", value=token, httponly=True,
-        secure=True, samesite="none", max_age=SESSION_DAYS * 24 * 3600, path="/",
+        secure=True, samesite="lax", max_age=SESSION_DAYS * 24 * 3600, path="/",
     )
 
 
@@ -57,11 +57,10 @@ def public_user(user: dict) -> dict:
 
 
 async def get_current_user(request: Request) -> dict:
-    token = request.cookies.get("session_token")
+    auth_header = request.headers.get("Authorization", "")
+    token = auth_header[7:] if auth_header.startswith("Bearer ") else None
     if not token:
-        auth_header = request.headers.get("Authorization", "")
-        if auth_header.startswith("Bearer "):
-            token = auth_header[7:]
+        token = request.cookies.get("session_token")
     if not token:
         raise HTTPException(status_code=401, detail="Not authenticated")
 
@@ -250,8 +249,13 @@ async def logout(request: Request, response: Response):
 
 
 async def seed_admin():
+    """Seed a starter admin ONLY if it does not already exist.
+    Never force-resets an existing password (so a changed password persists across restarts).
+    ADMIN_PASSWORD MUST be overridden with a strong, unique value in production."""
     admin_email = os.environ.get("ADMIN_EMAIL", "admin@stacklight.io").lower()
-    admin_password = os.environ.get("ADMIN_PASSWORD", "Stacklight!2025")
+    admin_password = os.environ.get("ADMIN_PASSWORD")
+    if not admin_password:
+        return
     existing = await db.users.find_one({"email": admin_email})
     if existing is None:
         org = await create_org("Meridian Regional Bank")
@@ -266,6 +270,3 @@ async def seed_admin():
             "picture": None,
             "created_at": datetime.now(timezone.utc).isoformat(),
         })
-    elif not verify_password(admin_password, existing.get("password_hash") or ""):
-        await db.users.update_one({"email": admin_email},
-                                  {"$set": {"password_hash": hash_password(admin_password)}})
