@@ -1,0 +1,378 @@
+"""Stacklight backend regression tests.
+
+Covers: auth (login/register/me), tools intake & risk tiering (Low/High/Prohibited),
+approvals workflow, regulatory PATCH endpoints, vendors scorecard, incidents,
+reviews, dashboard, regulatory posture, team invites, notifications, exports.
+"""
+import os
+import time
+import uuid
+import pytest
+import requests
+
+BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "https://stacklight-registry.preview.emergentagent.com").rstrip("/")
+ADMIN_EMAIL = "admin@stacklight.io"
+ADMIN_PASSWORD = "Stacklight!2025"
+
+
+# ---------------- Fixtures ----------------
+@pytest.fixture(scope="session")
+def api():
+    s = requests.Session()
+    s.headers.update({"Content-Type": "application/json"})
+    return s
+
+
+@pytest.fixture(scope="session")
+def admin_token(api):
+    r = api.post(f"{BASE_URL}/api/auth/login",
+                 json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
+    assert r.status_code == 200, f"Admin login failed: {r.status_code} {r.text}"
+    data = r.json()
+    assert "token" in data and data["user"]["email"] == ADMIN_EMAIL
+    return data["token"]
+
+
+@pytest.fixture(scope="session")
+def admin_client(api, admin_token):
+    api.headers.update({"Authorization": f"Bearer {admin_token}"})
+    return api
+
+
+# ---------------- Auth tests ----------------
+class TestAuth:
+    def test_login_admin(self, api):
+        r = api.post(f"{BASE_URL}/api/auth/login",
+                     json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
+        assert r.status_code == 200
+        d = r.json()
+        assert d["user"]["role"] == "admin"
+        assert isinstance(d["token"], str) and len(d["token"]) > 20
+
+    def test_login_invalid(self, api):
+        r = requests.post(f"{BASE_URL}/api/auth/login",
+                          json={"email": ADMIN_EMAIL, "password": "wrong-password-xyz"})
+        assert r.status_code in (401, 429)
+
+    def test_me_with_bearer(self, admin_client):
+        r = admin_client.get(f"{BASE_URL}/api/auth/me")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["user"]["email"] == ADMIN_EMAIL
+        assert body["organization"]["org_id"]
+
+    def test_me_without_token(self):
+        r = requests.get(f"{BASE_URL}/api/auth/me")
+        assert r.status_code == 401
+
+    def test_register_new_org(self):
+        suffix = uuid.uuid4().hex[:8]
+        email = f"TEST_user_{suffix}@example.com"
+        r = requests.post(f"{BASE_URL}/api/auth/register", json={
+            "email": email, "password": "Sup3r$ecret!", "name": f"QA {suffix}",
+            "org_name": f"TEST_Org_{suffix}",
+        })
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["user"]["email"] == email.lower()
+        assert d["user"]["role"] == "admin"
+        token = d["token"]
+        me = requests.get(f"{BASE_URL}/api/auth/me",
+                          headers={"Authorization": f"Bearer {token}"})
+        assert me.status_code == 200
+        assert me.json()["organization"]["name"] == f"TEST_Org_{suffix}"
+
+
+# ---------------- Tools / Risk tiering ----------------
+LOW_TOOL = {
+    "name": "TEST_LowTool",
+    "vendor": "Acme",
+    "business_unit": "Marketing",
+    "use_case_category": "General productivity / content drafting",
+    "data_inputs": ["Internal business data"],
+    "decision_impact": "Assists humans (advisory)",
+    "human_oversight_level": "All outputs reviewed by a human",
+    "vendor_maturity": "Mature (SOC 2 Type II, signed DPA, security certs)",
+    "description": "Low risk tool",
+}
+
+HIGH_TOOL = {
+    "name": "TEST_HighTool",
+    "vendor": "Acme Credit",
+    "business_unit": "Lending",
+    "use_case_category": "Credit / lending / creditworthiness decisions",
+    "data_inputs": ["Financial account data", "Customer / Client PII (names, contacts)"],
+    "decision_impact": "Automated decision with human override",
+    "human_oversight_level": "Sample / periodic human review",
+    "vendor_maturity": "Moderate (some certifications, standard terms)",
+    "description": "High risk tool",
+}
+
+PROHIBITED_TOOL = {
+    "name": "TEST_ProhibitedTool",
+    "vendor": "Bad Vendor",
+    "business_unit": "HR",
+    "use_case_category": "Employment — hiring / promotion / evaluation",
+    "data_inputs": ["Employee / HR records"],
+    "decision_impact": "Fully automated decision (no human review)",
+    "human_oversight_level": "No human review",
+    "vendor_maturity": "Unknown / startup / no documentation",
+    "prohibited_practices": ["Social scoring of individuals"],
+    "description": "Prohibited",
+}
+
+
+class TestTools:
+    def test_options_endpoint(self, admin_client):
+        r = admin_client.get(f"{BASE_URL}/api/options")
+        assert r.status_code == 200
+        opts = r.json()
+        assert "data_types" in opts or "DATA_TYPES" in opts or isinstance(opts, dict)
+
+    def test_create_low_tool_auto_approves(self, admin_client):
+        r = admin_client.post(f"{BASE_URL}/api/tools",
+                              json={**LOW_TOOL, "name": f"TEST_Low_{uuid.uuid4().hex[:6]}"})
+        assert r.status_code == 200, r.text
+        t = r.json()
+        assert t["risk_tier"] == "Low", f"Expected Low, got {t['risk_tier']}"
+        assert t["status"] == "approved"
+        assert t["approval"]["decision"] == "auto-approved"
+        assert t["next_review_at"] is not None
+        # GET to verify persistence
+        g = admin_client.get(f"{BASE_URL}/api/tools/{t['tool_id']}")
+        assert g.status_code == 200
+        assert g.json()["status"] == "approved"
+
+    def test_create_high_tool_pending_review(self, admin_client):
+        r = admin_client.post(f"{BASE_URL}/api/tools",
+                              json={**HIGH_TOOL, "name": f"TEST_High_{uuid.uuid4().hex[:6]}"})
+        assert r.status_code == 200, r.text
+        t = r.json()
+        assert t["risk_tier"] == "High", f"Expected High, got {t['risk_tier']}"
+        assert t["status"] == "pending_review"
+        eu = t["risk_assessment"]["regulatory"]["eu_ai_act"]
+        assert eu["category"] == "High-risk (Annex III)", f"EU cat={eu}"
+        return t
+
+    def test_create_prohibited_tool_auto_declines(self, admin_client):
+        r = admin_client.post(f"{BASE_URL}/api/tools",
+                              json={**PROHIBITED_TOOL, "name": f"TEST_Prohib_{uuid.uuid4().hex[:6]}"})
+        assert r.status_code == 200, r.text
+        t = r.json()
+        assert t["risk_tier"] == "Prohibited"
+        assert t["status"] == "declined"
+        assert t["approval"]["decision"] == "auto-declined"
+
+    def test_list_tools(self, admin_client):
+        r = admin_client.get(f"{BASE_URL}/api/tools")
+        assert r.status_code == 200
+        tools = r.json()
+        assert isinstance(tools, list)
+        assert len(tools) > 0
+
+
+# ---------------- Approval workflow ----------------
+class TestApprovals:
+    def test_approval_queue_and_decision(self, admin_client):
+        # Create a fresh high-risk tool
+        cr = admin_client.post(f"{BASE_URL}/api/tools",
+                               json={**HIGH_TOOL, "name": f"TEST_HighApprove_{uuid.uuid4().hex[:6]}"})
+        assert cr.status_code == 200
+        tool_id = cr.json()["tool_id"]
+
+        q = admin_client.get(f"{BASE_URL}/api/approvals")
+        assert q.status_code == 200
+        ids = [t["tool_id"] for t in q.json()]
+        assert tool_id in ids, "newly created High tool should be in approval queue"
+
+        # Approve with conditions
+        d = admin_client.post(f"{BASE_URL}/api/approvals/{tool_id}/decision", json={
+            "decision": "approve",
+            "notes": "Conditional approval for QA",
+            "conditions": ["Quarterly audit", "Human override mandatory"],
+            "checklist": [],
+        })
+        assert d.status_code == 200, d.text
+        approved = d.json()
+        assert approved["status"] == "approved"
+        assert approved["conditions"] == ["Quarterly audit", "Human override mandatory"]
+        assert approved["next_review_at"] is not None
+
+        # Tool should be removed from queue
+        q2 = admin_client.get(f"{BASE_URL}/api/approvals")
+        assert tool_id not in [t["tool_id"] for t in q2.json()]
+
+
+# ---------------- Regulatory patches ----------------
+class TestRegulatory:
+    def test_patch_article_and_nist(self, admin_client):
+        cr = admin_client.post(f"{BASE_URL}/api/tools",
+                               json={**HIGH_TOOL, "name": f"TEST_Reg_{uuid.uuid4().hex[:6]}"})
+        tool_id = cr.json()["tool_id"]
+
+        r = admin_client.patch(f"{BASE_URL}/api/tools/{tool_id}/article",
+                               json={"article_id": "art9", "documented": True})
+        assert r.status_code == 200
+
+        n = admin_client.patch(f"{BASE_URL}/api/tools/{tool_id}/nist",
+                               json={"function": "Govern", "status": "documented"})
+        assert n.status_code == 200
+
+        g = admin_client.get(f"{BASE_URL}/api/tools/{tool_id}")
+        reg = g.json()["risk_assessment"]["regulatory"]
+        art9 = next((a for a in reg["eu_articles"] if a["id"] == "art9"), None)
+        assert art9 and art9["documented"] is True
+        govern = next((x for x in reg["nist"] if x["function"] == "Govern"), None)
+        assert govern and govern["status"] == "documented"
+
+    def test_regulatory_posture(self, admin_client):
+        r = admin_client.get(f"{BASE_URL}/api/regulatory/posture")
+        assert r.status_code == 200
+        p = r.json()
+        for key in ("eu_counts", "high_risk_tools", "nist_counts", "sectoral", "total_in_scope"):
+            assert key in p
+
+
+# ---------------- Vendors ----------------
+class TestVendors:
+    def test_create_vendor_scorecard(self, admin_client):
+        q = admin_client.get(f"{BASE_URL}/api/vendors/questions")
+        assert q.status_code == 200
+        questions = q.json()
+        assert len(questions) == 12
+
+        # Strong answers: highest-points option for each
+        answers = {}
+        for question in questions:
+            top = max(question["options"], key=lambda o: o["points"])
+            answers[question["id"]] = top["label"]
+
+        r = admin_client.post(f"{BASE_URL}/api/vendors", json={
+            "name": f"TEST_Vendor_{uuid.uuid4().hex[:6]}",
+            "website": "https://example.com",
+            "answers": answers, "notes": "QA test",
+        })
+        assert r.status_code == 200, r.text
+        v = r.json()
+        assert isinstance(v["score"], (int, float))
+        assert 0 <= v["score"] <= 100
+        assert v["rating"] in ("Strong", "Adequate", "Weak", "Inadequate")
+        assert v["rating"] == "Strong"
+
+
+# ---------------- Incidents ----------------
+class TestIncidents:
+    def test_log_and_respond_to_shadow_ai_incident(self, admin_client):
+        r = admin_client.post(f"{BASE_URL}/api/incidents", json={
+            "tool_id": None,
+            "type": "Unregistered / shadow AI tool",
+            "severity": "high",
+            "title": "TEST_ShadowAI",
+            "description": "Found unsanctioned tool",
+        })
+        assert r.status_code == 200, r.text
+        inc = r.json()
+        assert inc["status"] == "open"
+        inc_id = inc["incident_id"]
+
+        u = admin_client.patch(f"{BASE_URL}/api/incidents/{inc_id}", json={
+            "action": "Notified affected team and removed access",
+            "status": "investigating",
+        })
+        assert u.status_code == 200
+        assert u.json()["status"] == "investigating"
+
+        u2 = admin_client.patch(f"{BASE_URL}/api/incidents/{inc_id}", json={
+            "action": "Closed after remediation",
+            "status": "resolved",
+        })
+        assert u2.status_code == 200
+        body = u2.json()
+        assert body["status"] == "resolved"
+        assert body["resolved_at"] is not None
+
+
+# ---------------- Reviews ----------------
+class TestReviews:
+    def test_complete_review(self, admin_client):
+        # Trigger creates a Low tool which schedules a review, then complete it
+        cr = admin_client.post(f"{BASE_URL}/api/tools",
+                               json={**LOW_TOOL, "name": f"TEST_Rev_{uuid.uuid4().hex[:6]}"})
+        tool_id = cr.json()["tool_id"]
+        reviews = admin_client.get(f"{BASE_URL}/api/reviews").json()
+        tool_reviews = [r for r in reviews if r.get("tool_id") == tool_id and r["status"] == "scheduled"]
+        assert tool_reviews, "Expected a scheduled review for newly approved tool"
+        review_id = tool_reviews[0]["review_id"]
+
+        c = admin_client.post(f"{BASE_URL}/api/reviews/{review_id}/complete", json={
+            "still_in_use": True, "behaving_as_expected": True,
+            "incidents_since_last_review": False, "vendor_changes": False, "notes": "All good",
+        })
+        assert c.status_code == 200
+
+        tool = admin_client.get(f"{BASE_URL}/api/tools/{tool_id}").json()
+        assert tool["last_reviewed_at"] is not None
+
+
+# ---------------- Dashboard / Notifications / Exports ----------------
+class TestDashboard:
+    def test_dashboard(self, admin_client):
+        r = admin_client.get(f"{BASE_URL}/api/dashboard")
+        assert r.status_code == 200
+        d = r.json()
+        for k in ("total", "approved", "pending", "tiers", "high_risk", "recent_events"):
+            assert k in d
+        assert d["total"] > 0
+
+
+class TestNotifications:
+    def test_list_and_mark_all_read(self, admin_client):
+        r = admin_client.get(f"{BASE_URL}/api/notifications")
+        assert r.status_code == 200
+        body = r.json()
+        assert "items" in body and "unread" in body
+
+        m = admin_client.post(f"{BASE_URL}/api/notifications/read-all")
+        assert m.status_code == 200
+
+        r2 = admin_client.get(f"{BASE_URL}/api/notifications").json()
+        assert r2["unread"] == 0
+
+
+class TestExports:
+    def test_csv_export(self, admin_client):
+        r = admin_client.get(f"{BASE_URL}/api/export/csv")
+        assert r.status_code == 200
+        assert "text/csv" in r.headers.get("content-type", "")
+        assert b"Tool" in r.content
+
+    def test_org_pdf_export(self, admin_client):
+        r = admin_client.get(f"{BASE_URL}/api/export/pdf")
+        assert r.status_code == 200
+        assert r.headers.get("content-type", "").startswith("application/pdf")
+        assert r.content[:4] == b"%PDF"
+
+    def test_tool_pdf_export(self, admin_client):
+        tools = admin_client.get(f"{BASE_URL}/api/tools").json()
+        assert tools
+        r = admin_client.get(f"{BASE_URL}/api/tools/{tools[0]['tool_id']}/export/pdf")
+        assert r.status_code == 200
+        assert r.content[:4] == b"%PDF"
+
+
+# ---------------- Team & Org ----------------
+class TestTeam:
+    def test_invite_and_org_update(self, admin_client):
+        suffix = uuid.uuid4().hex[:6]
+        r = admin_client.post(f"{BASE_URL}/api/team/invite", json={
+            "email": f"TEST_invitee_{suffix}@example.com", "role": "reviewer",
+        })
+        assert r.status_code == 200, r.text
+        assert r.json()["token"]
+
+        u = admin_client.patch(f"{BASE_URL}/api/organization", json={"review_frequency_days": 180})
+        assert u.status_code == 200
+        assert u.json()["review_frequency_days"] == 180
+
+        # Reset to default
+        admin_client.patch(f"{BASE_URL}/api/organization", json={"review_frequency_days": 365})

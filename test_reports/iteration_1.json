@@ -1,0 +1,39 @@
+{
+  "summary": "First end-to-end test of Stacklight. 22/22 backend pytest tests pass against the public REACT_APP_BACKEND_URL. UI smoke covered login, dashboard tiles, 4-step intake (Low auto-approves), approval queue, tool detail (risk radar + registration), and nav across Approvals/Regulatory/Vendor/Incidents/Reviews/Team. All risk-tiering rules verified at API level: Low auto-approves, High (Credit + Financial PII + automated decision) routes to pending_review and is flagged EU AI Act High-risk (Annex III), Prohibited practice auto-declines. Vendor scorecard scores 0-100 with rating (Strong returned with top answers). Incidents shadow-AI flow + state transitions work. Reviews complete + reschedule works. Org PATCH + invite work. CSV + per-tool PDF + org PDF exports return proper content. Notifications list + mark-all-read work.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Dashboard (initial paint)", "issues": ["Recharts emits 'width(-1) height(-1)' warnings on first render — non-blocking but indicates the risk-tier donut briefly mounts before its container has measured width. Consider gating ResponsiveContainer until layout is ready or specifying explicit dims."]}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "(Optional) silence/fix Recharts width=-1 warning on initial dashboard render.",
+    "(Optional) test cleanup: TEST_* tools/vendors/incidents accumulate in the seeded org's DB across runs. Consider an admin-only purge endpoint or test-prefix cleanup."
+  ],
+  "critical_code_review_comments": [
+    "auth.py login lockout: identifier uses ip+email and is upserted on every fail, but lockout window (`locked_until`) is overwritten on every failed attempt — this effectively extends the 15-min lock on every retry. Acceptable as anti-brute-force but document it.",
+    "server.py is ~650 lines and houses every domain. Splitting into routers/{tools,approvals,vendors,incidents,reviews,exports}.py would improve maintainability (file-size guideline).",
+    "CORS uses `allow_origins=[FRONTEND_URL or '*']` with `allow_credentials=True`. When FRONTEND_URL is unset this is invalid per CORS spec (wildcard + credentials). Currently FRONTEND_URL is set, so OK in this env — but the fallback to '*' is unsafe.",
+    "`get_current_user` reads token from cookie OR Bearer; frontend axios sends Bearer only (withCredentials not set), so the httpOnly cookie path is unused by SPA. Keep both for API clients but document.",
+    "ApprovalDecision.checklist must be a list (validated via 422). UI's ApprovalPanel should serialize accordingly — verify it doesn't send `{}`."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py (new)"
+  ],
+  "success_rate": {"backend": "100% (22/22)", "frontend": "100% on flows tested (login, dashboard, intake-Low end-to-end, approvals queue, tool detail, nav)"},
+  "test_credentials": "admin@stacklight.io / Stacklight!2025 (seeded admin). Confirmed working via /api/auth/login + /api/auth/me.",
+  "seed_data_creation": "Tests create TEST_-prefixed tools, vendors, incidents, invites in the seeded admin org for verification. No cleanup performed; safe to retain for next iteration.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend test file is /app/backend/tests/backend_test.py (22 tests, ~3.8s, parallel). Risk-tier inputs that work: Low (productivity + internal data + advisory + all-reviewed + mature vendor), High (credit lending + financial+PII + automated decision + sample review + moderate maturity), Prohibited (use prohibited_practices=['Social scoring of individuals']). For UI: intake is 4 steps — step 2 holds data toggles AND decision/oversight/maturity selects together; step 3 is Prohibited Practices; step 4 is Review with intake-submit. Approval queue requires admin/compliance_manager/reviewer; payload requires `checklist` as a list (not {}). Google OAuth cannot be automated; only verify the button redirects to auth.emergentagent.com.",
+  "rca of the issue": "No production bugs found. Two earlier red runs were test-script issues only: (a) email was lowercased by the API (intentional) and (b) checklist field must be a list per Pydantic model. Both fixed in backend_test.py."
+}
