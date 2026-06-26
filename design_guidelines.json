@@ -1,0 +1,125 @@
+{
+  "theme": "LIGHT",
+  "archetype": "4 (Swiss & High-Contrast)",
+  "vibe": "Objective, rigid, functional, authoritative, precise, audit-grade",
+  "typography": {
+    "headings": {
+      "font_family": "Chivo, sans-serif",
+      "style_rules": "Tight letter spacing (tracking-tight), crisp and structured. Do not center by default. Align left for analytical clarity."
+    },
+    "body": {
+      "font_family": "Inter, sans-serif",
+      "style_rules": "Highly legible, neutral, tabular numerals enabled where applicable."
+    },
+    "mono": {
+      "font_family": "IBM Plex Mono, monospace",
+      "style_rules": "Used strictly for data points, IDs, risk scores, and timestamps."
+    },
+    "hierarchy": {
+      "h1": "text-3xl sm:text-4xl tracking-tight font-bold text-slate-900",
+      "h2": "text-2xl sm:text-3xl tracking-tight font-semibold text-slate-900",
+      "h3": "text-lg sm:text-xl font-medium text-slate-800",
+      "body": "text-sm text-slate-600",
+      "labels": "text-xs uppercase tracking-[0.15em] font-semibold text-slate-500"
+    }
+  },
+  "colors": {
+    "background": {
+      "default": "bg-slate-50",
+      "paper": "bg-white",
+      "sidebar": "bg-slate-950"
+    },
+    "text": {
+      "primary": "text-slate-900",
+      "secondary": "text-slate-600",
+      "tertiary": "text-slate-500",
+      "inverse": "text-white"
+    },
+    "border": {
+      "default": "border-slate-200",
+      "focus": "border-blue-600",
+      "strong": "border-slate-300"
+    },
+    "primary": {
+      "bg": "bg-blue-600",
+      "hover": "hover:bg-blue-700",
+      "text": "text-blue-600"
+    },
+    "risk_tiers": {
+      "low": {
+        "bg": "bg-emerald-50",
+        "text": "text-emerald-700",
+        "border": "border-emerald-200",
+        "indicator": "bg-emerald-500"
+      },
+      "medium": {
+        "bg": "bg-amber-50",
+        "text": "text-amber-700",
+        "border": "border-amber-200",
+        "indicator": "bg-amber-500"
+      },
+      "high": {
+        "bg": "bg-rose-50",
+        "text": "text-rose-700",
+        "border": "border-rose-200",
+        "indicator": "bg-rose-500"
+      },
+      "prohibited": {
+        "bg": "bg-slate-100",
+        "text": "text-slate-800",
+        "border": "border-slate-300",
+        "indicator": "bg-slate-800"
+      }
+    }
+  },
+  "layout_and_spacing": {
+    "grid_system": "The Control Room Grid (Mode B). grid-cols-1 md:grid-cols-3 lg:grid-cols-4 for dense dashboards.",
+    "container": "w-full mx-auto",
+    "gaps": "gap-4 or gap-6. Keep it tight.",
+    "card_padding": "p-5 or p-6 to prevent text collision while maintaining density.",
+    "border_radius": "rounded-md (max 6px). Avoid large rounded corners to maintain a serious, technical feel."
+  },
+  "surfaces": {
+    "cards": "Flat background (bg-white), 1px solid border (border-slate-200), NO soft shadow. Strict, flat, technical look.",
+    "headers": "Crystal Glass variant: bg-white/80 backdrop-blur-md border-b border-slate-200. Or solid bg-white border-b.",
+    "sidebar": "Dark high-contrast mode for the sidebar (bg-slate-950 text-slate-300 border-r border-slate-800) to separate navigation from the bright operational workspace."
+  },
+  "components": {
+    "buttons": "Square or rounded-md. Primary: bg-blue-600 text-white hover:bg-blue-700. Secondary: bg-white border border-slate-200 text-slate-700 hover:bg-slate-50. Ghost: hover:bg-slate-100.",
+    "badges": "rounded-full px-2.5 py-0.5 text-xs font-medium border. Strictly follow risk_tiers for colors.",
+    "tables": "Dense. text-sm. border-b border-slate-200 on rows. Header: uppercase, text-xs, tracking-wide, text-slate-500, bg-slate-50/50. Hover rows: hover:bg-slate-50.",
+    "forms": "Inputs: rounded-md, border-slate-300, focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600. Use Shadcn Select and form primitives.",
+    "charts": "Use Recharts. Use horizontal bar charts or radar charts for the 5-dimension Automated Risk Classification. Ensure tooltips use bg-white with a sharp border."
+  },
+  "motion": {
+    "hover": "Subtle border darkens, slight background tint. Fast transitions. No bouncy animations.",
+    "transitions": "transition-all duration-150 ease-out"
+  },
+  "icons": {
+    "library": "lucide-react",
+    "style": "Stroke width 1.5. Clean, geometric."
+  },
+  "media": {
+    "avatars": [
+      "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2Njd8MHwxfHNlYXJjaHwyfHxwcm9mZXNzaW9uYWwlMjBoZWFkc2hvdCUyMHBvcnRyYWl0fGVufDB8fHx8MTc4MjQxNDE4M3ww&ixlib=rb-4.1.0&q=85",
+      "https://images.unsplash.com/photo-1494790108377-be9c29b29330?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2Njd8MHwxfHNlYXJjaHwzfHxwcm9mZXNzaW9uYWwlMjBoZWFkc2hvdCUyMHBvcnRyYWl0fGVufDB8fHx8MTc4MjQxNDE4M3ww&ixlib=rb-4.1.0&q=85",
+      "https://images.pexels.com/photos/31869537/pexels-photo-31869537.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940"
+    ],
+    "backgrounds": [
+      "https://images.pexels.com/photos/4252519/pexels-photo-4252519.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940"
+    ]
+  },
+  "accessibility": {
+    "contrast": "Strict APCA/WCAG AA compliance. Text must be highly legible. Always set hover state text colors explicitly.",
+    "testing": "All interactive and key informational elements MUST include a data-testid attribute (e.g., data-testid='approve-tool-button')."
+  },
+  "instructions_to_main_agent": [
+    "Prioritize data density and typography over decorative elements. This is an enterprise compliance tool.",
+    "Strictly follow the color mappings for Risk Tiers (Low/Medium/High/Prohibited) across tables, badges, and charts.",
+    "Use Shadcn UI components extensively but override the border-radius to `rounded-md` and completely remove heavy drop-shadows (use `shadow-sm` max).",
+    "Ensure the layout relies on a strict 'Control Room' Grid for dashboard widgets.",
+    "Implement a Dark Sidebar (`bg-slate-950`) alongside a Light content area (`bg-slate-50`) to create immediate structural clarity.",
+    "For the 'AI Tool Intake Form', use a progressive disclosure approach (multi-step or logical sections) rather than an overwhelming single page.",
+    "All interactive elements MUST include `data-testid` attributes."
+  ]
+}
