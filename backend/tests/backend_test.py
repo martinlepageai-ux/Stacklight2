@@ -152,7 +152,6 @@ class TestTools:
         assert t["status"] == "pending_review"
         eu = t["risk_assessment"]["regulatory"]["eu_ai_act"]
         assert eu["category"] == "High-risk (Annex III)", f"EU cat={eu}"
-        return t
 
     def test_create_prohibited_tool_auto_declines(self, admin_client):
         r = admin_client.post(f"{BASE_URL}/api/tools",
@@ -440,3 +439,60 @@ class TestTeam:
 
         # Reset to default
         admin_client.patch(f"{BASE_URL}/api/organization", json={"review_frequency_days": 365})
+
+
+# ---------------- Setup flow (one-time first-run admin) ----------------
+class TestSetupFlow:
+    """GET /api/auth/setup-status and POST /api/auth/setup behavior when users exist."""
+
+    def test_setup_status_returns_false_when_users_exist(self):
+        r = requests.get(f"{BASE_URL}/api/auth/setup-status")
+        assert r.status_code == 200
+        body = r.json()
+        assert body == {"setup_required": False}, f"Expected setup_required=False, got {body}"
+
+    def test_setup_post_locked_when_users_exist(self):
+        suffix = uuid.uuid4().hex[:8]
+        payload = {
+            "name": f"Setup Locked {suffix}",
+            "email": f"TEST_setup_locked_{suffix}@example.com",
+            "password": "Sup3r$ecret!",
+            "org_name": f"TEST_SetupOrg_{suffix}",
+        }
+        r = requests.post(f"{BASE_URL}/api/auth/setup", json=payload)
+        assert r.status_code == 403, f"Expected 403, got {r.status_code}: {r.text[:200]}"
+        detail = r.json().get("detail", "")
+        assert "setup" in detail.lower() and "completed" in detail.lower(), (
+            f"Unexpected detail: {detail}"
+        )
+
+        # Ensure no user was created for this email
+        login = requests.post(f"{BASE_URL}/api/auth/login",
+                              json={"email": payload["email"], "password": payload["password"]})
+        assert login.status_code in (401, 429), (
+            f"Setup-blocked email should not be able to log in; got {login.status_code}"
+        )
+
+
+# ---------------- Per-account lockout (RUN LAST — uses disposable email) ----------------
+class TestAccountLockout:
+    """Per-account login lockout (IP-independent): 8 fails -> 9th = 429 + Retry-After."""
+
+    def test_per_account_lockout_after_8_fails(self):
+        throwaway = f"lock-test-{uuid.uuid4().hex[:10]}@example.com"
+        # Send 8 wrong-password attempts: each should be 401 (invalid creds).
+        for i in range(8):
+            r = requests.post(f"{BASE_URL}/api/auth/login",
+                              json={"email": throwaway, "password": f"wrong-{i}"})
+            assert r.status_code == 401, (
+                f"Attempt {i+1}: expected 401, got {r.status_code} {r.text[:120]}"
+            )
+
+        # 9th attempt should be locked out -> 429 with Retry-After header
+        r9 = requests.post(f"{BASE_URL}/api/auth/login",
+                           json={"email": throwaway, "password": "wrong-9"})
+        assert r9.status_code == 429, f"Expected 429 on 9th, got {r9.status_code} {r9.text[:200]}"
+        retry_after = r9.headers.get("Retry-After")
+        assert retry_after is not None, "429 response missing Retry-After header"
+        assert int(retry_after) > 0
+

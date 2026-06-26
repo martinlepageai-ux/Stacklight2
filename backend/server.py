@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse, Response
 from starlette.middleware.cors import CORSMiddleware
 
 from database import db, ensure_indexes
-from auth import auth_router, get_current_user, seed_admin
+from auth import auth_router, get_current_user
 from models import (
     ToolCreate, ApprovalDecision, VendorCreate, IncidentCreate,
     IncidentResponseUpdate, ReviewComplete, InviteCreate, ArticleUpdate,
@@ -640,7 +640,6 @@ app.add_middleware(
 @app.on_event("startup")
 async def startup():
     await ensure_indexes()
-    await seed_admin()
     logger.info("Stacklight API ready.")
 
 

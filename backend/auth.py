@@ -8,11 +8,27 @@ from fastapi import APIRouter, Request, Response, HTTPException, Depends
 from pydantic import BaseModel, EmailStr
 
 from database import db
+from rate_limit import enforce_rate_limit
 
 auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 SESSION_DAYS = 7
 EMERGENT_SESSION_URL = "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data"
+
+# Auth abuse controls
+AUTH_IP_LIMIT = 100         # max auth requests per IP per window (generous; defense-in-depth)
+AUTH_IP_WINDOW = 300        # 5 minutes
+REGISTER_IP_LIMIT = 30      # max new-account creations per IP per hour
+REGISTER_IP_WINDOW = 3600
+ACCOUNT_FAIL_LIMIT = 8      # failed logins per account (IP-independent) before lockout
+ACCOUNT_LOCK_MINUTES = 15
+
+
+def client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
 
 
 # ---------- helpers ----------
@@ -123,7 +139,11 @@ async def create_org(name: str) -> dict:
 
 # ---------- endpoints ----------
 @auth_router.post("/register")
-async def register(body: RegisterBody, response: Response):
+async def register(body: RegisterBody, request: Request, response: Response):
+    ip = client_ip(request)
+    await enforce_rate_limit(f"auth_ip:{ip}", AUTH_IP_LIMIT, AUTH_IP_WINDOW)
+    if not body.invite_token:
+        await enforce_rate_limit(f"register_ip:{ip}", REGISTER_IP_LIMIT, REGISTER_IP_WINDOW)
     email = body.email.lower().strip()
     existing = await db.users.find_one({"email": email})
     if existing:
@@ -164,33 +184,44 @@ async def register(body: RegisterBody, response: Response):
 @auth_router.post("/login")
 async def login(body: LoginBody, request: Request, response: Response):
     email = body.email.lower().strip()
-    ip = request.client.host if request.client else "unknown"
-    identifier = f"{ip}:{email}"
+    ip = client_ip(request)
+    now = datetime.now(timezone.utc)
 
-    attempt = await db.login_attempts.find_one({"identifier": identifier})
-    if attempt and attempt.get("count", 0) >= 5:
+    # Per-IP request throttle (mitigates distributed flooding / credential stuffing volume)
+    await enforce_rate_limit(f"auth_ip:{ip}", AUTH_IP_LIMIT, AUTH_IP_WINDOW)
+
+    # Per-account lockout, independent of IP (cannot be bypassed by rotating IPs)
+    acct_key = f"acct:{email}"
+    attempt = await db.login_attempts.find_one({"identifier": acct_key})
+    if attempt and attempt.get("count", 0) >= ACCOUNT_FAIL_LIMIT:
         locked_until = attempt.get("locked_until")
-        if locked_until and datetime.fromisoformat(locked_until) > datetime.now(timezone.utc):
-            raise HTTPException(status_code=429, detail="Too many failed attempts. Try again in 15 minutes.")
+        if locked_until and datetime.fromisoformat(locked_until) > now:
+            retry = max(int((datetime.fromisoformat(locked_until) - now).total_seconds()), 1)
+            raise HTTPException(
+                status_code=429,
+                detail="This account is temporarily locked due to repeated failed logins. Try again later.",
+                headers={"Retry-After": str(retry)},
+            )
 
     user = await db.users.find_one({"email": email})
     if not user or not user.get("password_hash") or not verify_password(body.password, user["password_hash"]):
         await db.login_attempts.update_one(
-            {"identifier": identifier},
+            {"identifier": acct_key},
             {"$inc": {"count": 1},
-             "$set": {"locked_until": (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()}},
+             "$set": {"locked_until": (now + timedelta(minutes=ACCOUNT_LOCK_MINUTES)).isoformat()}},
             upsert=True,
         )
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    await db.login_attempts.delete_one({"identifier": identifier})
+    await db.login_attempts.delete_one({"identifier": acct_key})
     token = await create_session(user["user_id"])
     set_session_cookie(response, token)
     return {"user": public_user(user), "token": token}
 
 
 @auth_router.post("/google/session")
-async def google_session(body: SessionBody, response: Response):
+async def google_session(body: SessionBody, request: Request, response: Response):
+    await enforce_rate_limit(f"auth_ip:{client_ip(request)}", AUTH_IP_LIMIT, AUTH_IP_WINDOW)
     async with httpx.AsyncClient(timeout=15) as client_http:
         r = await client_http.get(EMERGENT_SESSION_URL, headers={"X-Session-ID": body.session_id})
     if r.status_code != 200:
@@ -248,25 +279,38 @@ async def logout(request: Request, response: Response):
     return {"ok": True}
 
 
-async def seed_admin():
-    """Seed a starter admin ONLY if it does not already exist.
-    Never force-resets an existing password (so a changed password persists across restarts).
-    ADMIN_PASSWORD MUST be overridden with a strong, unique value in production."""
-    admin_email = os.environ.get("ADMIN_EMAIL", "admin@stacklight.io").lower()
-    admin_password = os.environ.get("ADMIN_PASSWORD")
-    if not admin_password:
-        return
-    existing = await db.users.find_one({"email": admin_email})
-    if existing is None:
-        org = await create_org("Meridian Regional Bank")
-        await db.users.insert_one({
-            "user_id": f"user_{uuid.uuid4().hex[:12]}",
-            "email": admin_email,
-            "name": "Compliance Admin",
-            "password_hash": hash_password(admin_password),
-            "org_id": org["org_id"],
-            "role": "admin",
-            "auth_provider": "password",
-            "picture": None,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        })
+# ---------- one-time first-run setup ----------
+@auth_router.get("/setup-status")
+async def setup_status():
+    count = await db.users.count_documents({})
+    return {"setup_required": count == 0}
+
+
+@auth_router.post("/setup")
+async def setup(body: RegisterBody, request: Request, response: Response):
+    await enforce_rate_limit(f"auth_ip:{client_ip(request)}", AUTH_IP_LIMIT, AUTH_IP_WINDOW)
+    # Permanently locks once any user exists — no shipped default credentials.
+    if await db.users.count_documents({}) > 0:
+        raise HTTPException(status_code=403, detail="Initial setup has already been completed.")
+
+    email = body.email.lower().strip()
+    org = await create_org(body.org_name or f"{body.name}'s Organization")
+    user = {
+        "user_id": f"user_{uuid.uuid4().hex[:12]}",
+        "email": email,
+        "name": body.name,
+        "password_hash": hash_password(body.password),
+        "org_id": org["org_id"],
+        "role": "admin",
+        "auth_provider": "password",
+        "picture": None,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        await db.users.insert_one(dict(user))
+    except Exception:
+        # Unique index on email guards against a setup race
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+    token = await create_session(user["user_id"])
+    set_session_cookie(response, token)
+    return {"user": public_user(user), "token": token}

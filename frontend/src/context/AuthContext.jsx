@@ -6,6 +6,7 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [organization, setOrganization] = useState(null);
+  const [setupRequired, setSetupRequired] = useState(null);
   const [loading, setLoading] = useState(true);
 
   const loadMe = useCallback(async () => {
@@ -22,17 +23,28 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  const checkSetup = useCallback(async () => {
+    try {
+      const { data } = await api.get("/auth/setup-status");
+      setSetupRequired(!!data.setup_required);
+    } catch {
+      setSetupRequired(false);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (window.location.hash?.includes("session_id=")) {
       setLoading(false);
       return;
     }
     if (!localStorage.getItem(TOKEN_KEY)) {
-      setLoading(false);
+      checkSetup();
       return;
     }
     loadMe();
-  }, [loadMe]);
+  }, [loadMe, checkSetup]);
 
   const persist = (data) => {
     if (data.token) localStorage.setItem(TOKEN_KEY, data.token);
@@ -53,6 +65,14 @@ export function AuthProvider({ children }) {
     return data.user;
   };
 
+  const setup = async (payload) => {
+    const { data } = await api.post("/auth/setup", payload);
+    persist(data);
+    setSetupRequired(false);
+    await loadMe();
+    return data.user;
+  };
+
   const googleSession = async (sessionId) => {
     const { data } = await api.post("/auth/google/session", { session_id: sessionId });
     persist(data);
@@ -68,7 +88,7 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, organization, loading, login, register, googleSession, logout, refresh: loadMe, setOrganization }}>
+    <AuthContext.Provider value={{ user, organization, loading, setupRequired, login, register, setup, googleSession, logout, refresh: loadMe, setOrganization }}>
       {children}
     </AuthContext.Provider>
   );

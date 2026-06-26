@@ -1,0 +1,38 @@
+{
+  "summary": "Verified new auth-hardening features (per-account lockout @ 8 fails IP-independent, first-run setup flow) plus full regression. All 29 backend tests pass (added TestSetupFlow + TestAccountLockout; removed PytestReturnNotNoneWarning). Frontend smoke verifies: /setup -> /login redirect while logged out, admin login -> dashboard (stat-total=8), and /setup while logged-in redirects to /dashboard.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "RATE LIMIT (per-account lockout) verified: 8 failed logins for a throwaway email each return 401; 9th returns 429 + Retry-After (TestAccountLockout). Keyed by 'acct:<email>' in login_attempts so an attacker rotating IPs still gets locked; cleared on successful login.",
+    "RATE LIMIT (per-IP auth throttle) verified by code review: enforce_rate_limit('auth_ip:<ip>', 100, 300s) applied at top of login/register/google_session/setup. Mongo-backed sliding window via $pull + $push + TTL index on updated_at (3600s).",
+    "SETUP FLOW (status) verified: GET /api/auth/setup-status returns {setup_required: false} since users exist (TestSetupFlow.test_setup_status_returns_false_when_users_exist).",
+    "SETUP FLOW (lock) verified: POST /api/auth/setup with valid body returns 403 'Initial setup has already been completed.' and creates no user (subsequent login attempt does not authenticate). seed_admin removed from server.py startup so admin is only present because it pre-existed in DB.",
+    "SETUP FLOW (frontend) verified: navigating to /setup while logged out (users exist) redirects to /login via SetupGate. /login still renders and admin login lands on /dashboard. /setup while logged in bounces to /dashboard (PublicOnly).",
+    "REGRESSION verified end-to-end: admin login + /auth/me with Bearer, register-new-org, Low auto-approve, High pending_review + EU AI Act Annex III, Prohibited auto-decline, approval queue + decision with conditions, regulatory PATCH (article/nist) + posture, vendor scorecard (Strong), incidents create+investigate+resolve, review complete, dashboard, notifications mark-all-read, team invite + org update, CSV + org PDF + per-tool PDF exports.",
+    "ReDoS mitigation still holds: GET /api/tools?search=(a+)+$ (and 6 other pathological inputs) return 200 + JSON list in <5s; normal substring 'zebra' still matches (TestSecurityFixes).",
+    "Multi-tenant isolation still holds: org B user fetching org A tool by id -> 404.",
+    "Minor maintainability note (from prior iteration, non-blocking): server.py mixes many routers (~650 lines); consider splitting per resource."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py (added TestSetupFlow, TestAccountLockout; removed `return t` to silence PytestReturnNotNoneWarning)"
+  ],
+  "success_rate": {"backend": "100% (29/29)", "frontend": "100% (smoke)"},
+  "test_credentials": "admin@stacklight.io / Stacklight!2025 (from /app/memory/test_credentials.md)",
+  "seed_data_creation": "Tests create TEST_-prefixed tools/vendors/incidents/orgs and one lock-test-<uuid>@example.com disposable email per run via public API. The disposable email is intentionally left locked (15 min ACCOUNT_LOCK_MINUTES) but is unique per run so it never affects subsequent runs or the real admin.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend suite now 29 tests. Run via: pytest /app/backend/tests/backend_test.py -v --junitxml=/app/test_reports/pytest/pytest_results.xml. NOTE: TestAccountLockout uses a fresh throwaway email per run (lock-test-<uuid>@example.com); never run brute-force tests against admin@stacklight.io. If per-IP throttle (100/5min) trips during heavy reruns, wait 5 min or clear db.rate_limits. Frontend landing -> /login is direct (no longer requires Sign in click). /setup is permanently locked (users exist) and SetupGate redirects unauthenticated users to /login.",
+  "rca of the issue": "N/A — no failures. Both new features (per-account lockout @ 8 fails IP-independent and one-time first-run setup flow with seed_admin removed) behave exactly per spec and all regression flows remain green."
+}

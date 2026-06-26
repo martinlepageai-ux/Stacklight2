@@ -7,6 +7,7 @@ import Layout from "@/components/Layout";
 import Landing from "@/pages/Landing";
 import Login from "@/pages/Login";
 import Register from "@/pages/Register";
+import Setup from "@/pages/Setup";
 import AuthCallback from "@/pages/AuthCallback";
 import Dashboard from "@/pages/Dashboard";
 import Registry from "@/pages/Registry";
@@ -35,10 +36,19 @@ function Protected({ children }) {
 }
 
 function PublicOnly({ children }) {
-  const { user, loading } = useAuth();
+  const { user, loading, setupRequired } = useAuth();
   if (loading) return <FullLoader />;
   if (user) return <Navigate to="/dashboard" replace />;
+  if (setupRequired) return <Navigate to="/setup" replace />;
   return children;
+}
+
+function SetupGate() {
+  const { user, loading, setupRequired } = useAuth();
+  if (loading) return <FullLoader />;
+  if (user) return <Navigate to="/dashboard" replace />;
+  if (setupRequired !== true) return <Navigate to="/login" replace />;
+  return <Setup />;
 }
 
 function AppRoutes() {
@@ -50,6 +60,7 @@ function AppRoutes() {
       <Route path="/" element={<Landing />} />
       <Route path="/login" element={<PublicOnly><Login /></PublicOnly>} />
       <Route path="/register" element={<PublicOnly><Register /></PublicOnly>} />
+      <Route path="/setup" element={<SetupGate />} />
       <Route path="/dashboard" element={<Protected><Dashboard /></Protected>} />
       <Route path="/registry" element={<Protected><Registry /></Protected>} />
       <Route path="/intake" element={<Protected><IntakeForm /></Protected>} />

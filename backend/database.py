@@ -17,6 +17,7 @@ async def ensure_indexes():
     await db.user_sessions.create_index("session_token")
     await db.user_sessions.create_index("expires_at", expireAfterSeconds=0)
     await db.login_attempts.create_index("identifier")
+    await db.rate_limits.create_index("updated_at", expireAfterSeconds=3600)
     await db.tools.create_index("org_id")
     await db.vendors.create_index("org_id")
     await db.incidents.create_index("org_id")
