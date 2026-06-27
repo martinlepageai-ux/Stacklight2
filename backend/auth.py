@@ -9,6 +9,7 @@ from pydantic import BaseModel, EmailStr
 
 from database import db
 from rate_limit import enforce_rate_limit
+from email_service import send_email, reset_email_html
 
 auth_router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -126,6 +127,15 @@ class SessionBody(BaseModel):
 
 class ChangePasswordBody(BaseModel):
     current_password: str | None = None
+    new_password: str
+
+
+class ForgotPasswordBody(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordBody(BaseModel):
+    token: str
     new_password: str
 
 
@@ -317,6 +327,62 @@ async def change_password(body: ChangePasswordBody, request: Request,
         {"user_id": user["user_id"], "session_token": {"$ne": current_token}}
     )
     return {"ok": True, "password_set": not has_password}
+
+
+# ---------- forgot / reset password ----------
+@auth_router.post("/forgot-password")
+async def forgot_password(body: ForgotPasswordBody, request: Request):
+    ip = client_ip(request)
+    await enforce_rate_limit(f"auth_ip:{ip}", AUTH_IP_LIMIT, AUTH_IP_WINDOW)
+    email = body.email.lower().strip()
+    await enforce_rate_limit(f"forgot:{email}", 3, 900)  # max 3 reset emails / 15 min per email
+
+    user = await db.users.find_one({"email": email})
+    if user:
+        token = secrets.token_urlsafe(32)
+        await db.password_reset_tokens.insert_one({
+            "token": token,
+            "user_id": user["user_id"],
+            "email": email,
+            "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+            "used": False,
+            "created_at": datetime.now(timezone.utc),
+        })
+        frontend = os.environ.get("FRONTEND_URL", "").rstrip("/")
+        link = f"{frontend}/reset-password?token={token}"
+        await send_email(email, "Reset your Stacklight password",
+                         reset_email_html(user.get("name", "there"), link))
+
+    # Generic response — never reveal whether an account exists (anti-enumeration)
+    return {"ok": True, "message": "If an account exists for that email, a reset link has been sent."}
+
+
+@auth_router.post("/reset-password")
+async def reset_password(body: ResetPasswordBody, request: Request):
+    await enforce_rate_limit(f"auth_ip:{client_ip(request)}", AUTH_IP_LIMIT, AUTH_IP_WINDOW)
+    if len(body.new_password) < 6:
+        raise HTTPException(status_code=400, detail="New password must be at least 6 characters.")
+
+    rec = await db.password_reset_tokens.find_one({"token": body.token})
+    if not rec or rec.get("used"):
+        raise HTTPException(status_code=400, detail="This reset link is invalid or has already been used.")
+    expires_at = rec["expires_at"]
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="This reset link has expired. Please request a new one.")
+
+    await db.users.update_one(
+        {"user_id": rec["user_id"]},
+        {"$set": {"password_hash": hash_password(body.new_password), "auth_provider": "password"}},
+    )
+    await db.password_reset_tokens.update_one({"token": body.token}, {"$set": {"used": True}})
+    # Force re-login everywhere and clear any account lockout
+    await db.user_sessions.delete_many({"user_id": rec["user_id"]})
+    await db.login_attempts.delete_one({"identifier": f"acct:{rec['email']}"})
+    return {"ok": True}
 
 
 # ---------- one-time first-run setup ----------

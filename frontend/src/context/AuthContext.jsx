@@ -95,8 +95,18 @@ export function AuthProvider({ children }) {
     return data;
   };
 
+  const forgotPassword = async (email) => {
+    const { data } = await api.post("/auth/forgot-password", { email });
+    return data;
+  };
+
+  const resetPassword = async (token, newPassword) => {
+    const { data } = await api.post("/auth/reset-password", { token, new_password: newPassword });
+    return data;
+  };
+
   return (
-    <AuthContext.Provider value={{ user, organization, loading, setupRequired, login, register, setup, googleSession, logout, changePassword, refresh: loadMe, setOrganization }}>
+    <AuthContext.Provider value={{ user, organization, loading, setupRequired, login, register, setup, googleSession, logout, changePassword, forgotPassword, resetPassword, refresh: loadMe, setOrganization }}>
       {children}
     </AuthContext.Provider>
   );

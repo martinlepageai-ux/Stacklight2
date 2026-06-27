@@ -578,3 +578,141 @@ class TestAccountLockout:
         assert retry_after is not None, "429 response missing Retry-After header"
         assert int(retry_after) > 0
 
+
+
+# ---------------- Forgot / Reset Password ----------------
+class TestForgotResetPassword:
+    """POST /api/auth/forgot-password and POST /api/auth/reset-password.
+
+    NOTE: Uses Mongo directly to fetch the reset token because we can't read mailboxes.
+    Each sub-test uses a freshly-registered throwaway user (never admin@stacklight.io).
+    """
+
+    @classmethod
+    def _mongo(cls):
+        from pymongo import MongoClient
+        return MongoClient(os.environ.get("MONGO_URL", "mongodb://localhost:27017"))[
+            os.environ.get("DB_NAME", "test_database")
+        ]
+
+    @classmethod
+    def _register(cls):
+        suffix = uuid.uuid4().hex[:10]
+        email = f"TEST_reset_{suffix}@example.com"
+        pwd = "Initial$Pwd1"
+        r = requests.post(f"{BASE_URL}/api/auth/register", json={
+            "email": email, "password": pwd, "name": f"Reset QA {suffix}",
+            "org_name": f"TEST_ResetOrg_{suffix}",
+        })
+        assert r.status_code == 200, r.text
+        return email, pwd, r.json()["token"]
+
+    @classmethod
+    def _latest_token_for(cls, email):
+        coll = cls._mongo().password_reset_tokens
+        rec = coll.find_one({"email": email.lower(), "used": False}, sort=[("created_at", -1)])
+        assert rec is not None, f"No unused reset token found for {email}"
+        return rec["token"]
+
+    # --- forgot-password ---
+    def test_forgot_password_existing_user_generic_200(self):
+        email, _, _ = self._register()
+        r = requests.post(f"{BASE_URL}/api/auth/forgot-password", json={"email": email})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body.get("ok") is True
+        # Must be generic — never reveal account existence
+        assert "If an account exists" in body.get("message", "")
+        # Token row inserted
+        rec = self._mongo().password_reset_tokens.find_one({"email": email.lower()})
+        assert rec is not None
+        assert rec["used"] is False
+        assert rec.get("user_id")
+        assert rec.get("expires_at") is not None
+
+    def test_forgot_password_nonexistent_email_same_generic_200(self):
+        bogus = f"TEST_nope_{uuid.uuid4().hex[:10]}@example.com"
+        r = requests.post(f"{BASE_URL}/api/auth/forgot-password", json={"email": bogus})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body.get("ok") is True
+        assert "If an account exists" in body.get("message", "")
+        # No token row should exist for a non-user
+        rec = self._mongo().password_reset_tokens.find_one({"email": bogus.lower()})
+        assert rec is None
+
+    # --- reset-password ---
+    def test_reset_password_happy_path_and_old_pwd_revoked(self):
+        email, old_pwd, _ = self._register()
+        # Trigger forgot to mint token
+        r = requests.post(f"{BASE_URL}/api/auth/forgot-password", json={"email": email})
+        assert r.status_code == 200
+        token = self._latest_token_for(email)
+
+        new_pwd = "NewSecret#9"
+        r2 = requests.post(f"{BASE_URL}/api/auth/reset-password",
+                           json={"token": token, "new_password": new_pwd})
+        assert r2.status_code == 200, r2.text
+        assert r2.json().get("ok") is True
+
+        # Old password now fails
+        r_old = requests.post(f"{BASE_URL}/api/auth/login",
+                              json={"email": email, "password": old_pwd})
+        assert r_old.status_code == 401
+
+        # New password works
+        r_new = requests.post(f"{BASE_URL}/api/auth/login",
+                              json={"email": email, "password": new_pwd})
+        assert r_new.status_code == 200, r_new.text
+
+        # Token now marked used
+        rec = self._mongo().password_reset_tokens.find_one({"token": token})
+        assert rec["used"] is True
+
+    def test_reset_password_token_reuse_400(self):
+        email, _, _ = self._register()
+        requests.post(f"{BASE_URL}/api/auth/forgot-password", json={"email": email})
+        token = self._latest_token_for(email)
+        # First use OK
+        r1 = requests.post(f"{BASE_URL}/api/auth/reset-password",
+                           json={"token": token, "new_password": "FirstUse#1"})
+        assert r1.status_code == 200
+        # Reuse -> 400
+        r2 = requests.post(f"{BASE_URL}/api/auth/reset-password",
+                           json={"token": token, "new_password": "SecondUse#2"})
+        assert r2.status_code == 400
+        msg = (r2.json().get("detail") or "").lower()
+        assert "invalid" in msg or "already" in msg
+
+    def test_reset_password_bogus_token_400(self):
+        r = requests.post(f"{BASE_URL}/api/auth/reset-password",
+                          json={"token": f"bogus-{uuid.uuid4().hex}", "new_password": "Whatever#1"})
+        assert r.status_code == 400
+
+    def test_reset_password_short_password_400(self):
+        email, _, _ = self._register()
+        requests.post(f"{BASE_URL}/api/auth/forgot-password", json={"email": email})
+        token = self._latest_token_for(email)
+        r = requests.post(f"{BASE_URL}/api/auth/reset-password",
+                          json={"token": token, "new_password": "abc"})
+        assert r.status_code == 400
+        assert "6 characters" in (r.json().get("detail") or "")
+
+    def test_reset_invalidates_existing_sessions(self):
+        email, old_pwd, initial_token = self._register()
+        # Verify the pre-existing session works
+        me1 = requests.get(f"{BASE_URL}/api/auth/me",
+                           headers={"Authorization": f"Bearer {initial_token}"})
+        assert me1.status_code == 200
+
+        # Forgot + Reset
+        requests.post(f"{BASE_URL}/api/auth/forgot-password", json={"email": email})
+        token = self._latest_token_for(email)
+        r = requests.post(f"{BASE_URL}/api/auth/reset-password",
+                          json={"token": token, "new_password": "AfterReset#9"})
+        assert r.status_code == 200
+
+        # Pre-existing session must now be 401
+        me2 = requests.get(f"{BASE_URL}/api/auth/me",
+                           headers={"Authorization": f"Bearer {initial_token}"})
+        assert me2.status_code == 401, f"Expected 401, got {me2.status_code} {me2.text[:120]}"

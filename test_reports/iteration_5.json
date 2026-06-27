@@ -1,0 +1,29 @@
+{
+  "summary": "Verified FORGOT/RESET PASSWORD feature end-to-end (backend + frontend) plus regression. Added new TestForgotResetPassword class (7 tests) to /app/backend/tests/backend_test.py — total suite now 40/40 PASS. Frontend reset flow verified via Playwright on 6 critical UI assertions, all PASS. Admin credentials admin@stacklight.io / Stacklight!2025 confirmed UNCHANGED after the run.",
+  "backend_issues": { "critical": [], "minor": [] },
+  "frontend_issues": { "ui_bugs": [], "integration_issues": [], "design_issues": [] },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "FORGOT-PASSWORD (POST /api/auth/forgot-password) verified anti-enumeration: returns HTTP 200 + identical generic body \"If an account exists for that email, a reset link has been sent.\" for BOTH a freshly-registered user AND a syntactically-valid but nonexistent email. For the existing user a row is written to db.password_reset_tokens {token, user_id, email (lower-cased), expires_at = now+1h, used:false}; for the nonexistent email no row is created.",
+    "RESET-PASSWORD (POST /api/auth/reset-password) verified: (a) valid unused token -> 200 {ok:true}; (b) login with NEW pwd succeeds (200) and OLD pwd returns 401; (c) reusing same token -> 400 \"...invalid or has already been used.\"; (d) bogus/unknown token -> 400; (e) new_password length < 6 -> 400 \"...at least 6 characters.\"; (f) token doc is marked used:true after first successful reset.",
+    "SESSION REVOCATION verified: A Bearer token obtained at /register BEFORE the reset still returns 200 on /api/auth/me; AFTER successful reset, that same Bearer returns 401, confirming db.user_sessions.delete_many({user_id}) clears ALL sessions for the user. Also clears db.login_attempts lock (acct:<email>).",
+    "FRONTEND verified end-to-end via Playwright on the live preview URL: (1) /login shows data-testid=forgot-password-link with href=/forgot-password and clicking navigates correctly; (2) submitting forgot-email-input + forgot-submit-btn shows forgot-success block with 'Check your inbox' + the entered email + 1-hour expiry copy; (3) visiting /reset-password WITHOUT a token shows 'Invalid reset link' and request-new-link; (4) visiting /reset-password?token=<valid> renders reset-password-input + reset-confirm-input — entering mismatched values shows reset-error 'Passwords do not match.' AND a request listener confirms NO POST to /api/auth/reset-password is issued; (5) a valid matched submission redirects to /login and shows the sonner success toast 'Password reset — please sign in'; (6) signing in with the NEW password on the same throwaway user reaches /dashboard.",
+    "ADMIN PASSWORD PRESERVED: every forgot/reset test uses a freshly-registered TEST_reset_<uuid>@example.com user; admin@stacklight.io login was re-verified (200, role=admin) immediately after the run.",
+    "REGRESSION green: full backend suite now 40 tests, all pass (TestAuth, TestTools, TestApprovals, TestRegulatory, TestVendors, TestIncidents, TestReviews, TestDashboard, TestRegulatoryPosture, TestTeamInvites, TestNotifications, TestExports, TestChangePassword, TestAccountLockout, TestForgotResetPassword). setup-status=false, /api/auth/setup=403, per-account lockout 8 fails -> 9th = 429 with Retry-After header.",
+    "Minor (pre-existing, not introduced here): one PytestRemovedIn10Warning about class-scoped fixture defined as instance method in TestChangePassword. Cosmetic, non-blocking."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py (added TestForgotResetPassword class with 7 tests covering all spec cases incl. token reuse, bogus token, short password, session revocation, anti-enumeration generic response)"
+  ],
+  "success_rate": { "backend": "100% (40/40)", "frontend": "100% (6/6 UI assertions)" },
+  "test_credentials": "admin@stacklight.io / Stacklight!2025 (from /app/memory/test_credentials.md) — verified unchanged after this run. Throwaway per-test users: TEST_reset_<uuid>@example.com (backend) and TEST_uireset_<uuid>@example.com / TEST_uifg_<uuid>@example.com (frontend).",
+  "seed_data_creation": "Disposable per-test: TEST_reset_<uuid>@example.com x6 (backend), TEST_uireset_28b00ce2@example.com (frontend happy-path reset), TEST_uifg_<uuid>@example.com (forgot-form submission). All store their state in MongoDB but use TEST_ prefix for easy cleanup.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend suite now 40 tests at /app/backend/tests/backend_test.py — TestForgotResetPassword is the newest class. Note: forgot-password lowercases the email server-side, so when querying db.password_reset_tokens directly always use email.lower(). The endpoint has per-email rate limit 3/15min — use a fresh email per test (the suite always registers a new one). To fetch a real reset token without a mailbox: register -> POST /api/auth/forgot-password -> read latest unused row from db.password_reset_tokens sorted by created_at desc. Resend remains a REAL integration (not mocked); backend logs show 'Sent email ... (id=...)'. DB_NAME defaults to test_database. Run: pytest /app/backend/tests/backend_test.py -v --junitxml=/app/test_reports/pytest/pytest_results.xml.",
+  "rca of the issue": "N/A — feature works as specified, no failures."
+}

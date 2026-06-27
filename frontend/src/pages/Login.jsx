@@ -49,7 +49,10 @@ export default function Login() {
             onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" className="mt-1.5" />
         </div>
         <div>
-          <Label htmlFor="password" className="text-xs font-semibold uppercase tracking-wide text-slate-500">Password</Label>
+          <div className="flex items-center justify-between">
+            <Label htmlFor="password" className="text-xs font-semibold uppercase tracking-wide text-slate-500">Password</Label>
+            <Link to="/forgot-password" data-testid="forgot-password-link" className="text-xs font-medium text-blue-600 hover:underline">Forgot password?</Link>
+          </div>
           <Input id="password" data-testid="login-password-input" type="password" required value={password}
             onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className="mt-1.5" />
         </div>
