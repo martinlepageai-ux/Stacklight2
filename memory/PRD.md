@@ -29,7 +29,14 @@ Stacklight is an **AI Use Registry and Continuous Compliance Evidence Platform**
 - ✅ Incidents (incl. shadow-AI / unregistered) with response workflow; periodic reviews with completion + reschedule.
 - ✅ Vendor scorecard (score 0-100 + rating). Regulatory posture dashboard. Dashboard with stats/donut/activity. In-app notifications.
 - ✅ Exports: per-tool PDF evidence package, org PDF governance summary, org CSV inventory.
-- ✅ Verified: 22/22 backend tests pass; frontend flows verified by testing agent.
+
+## Security hardening (added post-launch)
+- ✅ Fixed self-restoring seeded admin (removed auto-seed) and regex ReDoS on search; Bearer-first auth; pinned CORS.
+- ✅ Auth rate limiting: per-account login lockout (IP-independent, 8 fails → 15 min), per-IP auth throttle, register cap (MongoDB sliding-window, no Redis).
+- ✅ One-time first-run setup flow (`/api/auth/setup-status` + `/api/auth/setup`, `/setup` page) — no shipped default credentials.
+- ✅ Authenticated change-password (Team → Security card; revokes other sessions; Google users can set a password).
+- ✅ Forgot/reset-password via **Resend** (real email): `/forgot-password` + `/reset-password` pages, 1-hour single-use tokens, anti-enumeration, session revocation on reset.
+- ✅ Verified: 40/40 backend tests pass across all iterations; frontend flows verified by testing agent.
 
 ## Backlog (Phase 2 — not built)
 - **P1**: Real email notifications (SendGrid/Resend); Slack webhook integration; demo/sample-data environment across 3 industries.
