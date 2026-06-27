@@ -63,3 +63,11 @@ Stacklight is an **AI Use Registry and Continuous Compliance Evidence Platform**
 - **Claim Boundary** per task (`verified / design_partner / roadmap / not_claimed`) — `PUT /tasks/{id}/claim-boundary`; editable on the task and shown in the packet.
 - **Proof Packet** (`GET /tasks/{id}/proof-packet` + `.json` + `.pdf` via reportlab `proof_packet_pdf.py`): assembled instruction→proof bundle (authorization, scope, session lineage, acceptance, checkpoints, signals, confidence-graded evidence, claim boundary, integrity, events, disclaimer). In-app dialog with PDF/JSON download.
 - **Status**: Backend Proof Desk 6/6 areas passed (hash chain, confidence auto+override, claim boundary, packet JSON+PDF, gating/auth, regression). Frontend built + visually verified (board, detail, proof packet dialog).
+
+## if.rook harness alignment (2026-06-27, specs 5001 + 5002)
+- Aligned Prooflight to the Rook harness integration contract: positioned in-app as **Module 1 — the proof desk** inside a governed agent harness (alongside if.context / if.switchboard / if.trace), keeping the "Prooflight" brand wrapper (open naming decision).
+- **Canonical proof packet**: added `product_id` (`if.blackboard`), `artifact_kind` (`proof_packet`), `generated_utc`, `tenant_id`/`workspace_id`/`project_id`, `receipts[]` (closeout SHA-256 + event-chain head), `access_log_summary[]`, `redactions[]`; authorization now carries `principal_id`/`agent_id`/`sid`/`source_harness`.
+- **6 canonical confidence classes** (snake_case): `replay_verified / signed_only / witnessed / operator_recorded / inferred / not_claimed` with updated auto-rules + manual override.
+- **Access log**: every proof-packet view/export recorded (`bb_access_log`) and summarized in the packet (P0 item).
+- **Agent ingest** aligned to the harness event contract: optional `agent_id / sid / principal_id / source_harness` + `idempotency_key` dedupe (`bb_idempotency`).
+- **Status**: Backend alignment 5/5 areas passed. Frontend (canonical strip, operator-recorded class, receipts + access log in the packet, harness-context copy) built + visually verified.
