@@ -63,34 +63,35 @@ function Upsell({ isAdmin, onEnabled }) {
   };
   return (
     <div>
-      <PageHeader title="Blackboard" subtitle="Coordination-evidence ledger for AI-agent work — durable, append-only, audit-ready." />
+      <PageHeader title="Prooflight" subtitle="The proof desk for AI-assisted work — reconstruct work from instruction to proof packet." />
       <Card className="overflow-hidden">
         <div className="grid gap-0 md:grid-cols-2">
           <div className="bg-slate-950 p-8 text-white sm:p-10">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-blue-500 to-violet-500 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide">
               <Sparkles className="h-3.5 w-3.5" /> Advanced add-on
             </span>
-            <h2 className="mt-5 font-display text-2xl font-bold leading-tight">Make every agent task reviewable, resumable, and impossible to silently smooth over.</h2>
-            <p className="mt-3 text-sm leading-relaxed text-slate-300">An append-only ledger for task state, typed checkpoints, signals, and closeout evidence with SHA-256 result hashing — plus derived debt queues that surface missing acceptance criteria, missing context, and missing evidence.</p>
+            <h2 className="mt-5 font-display text-2xl font-bold leading-tight">Reconstruct AI-assisted work from instruction to proof packet.</h2>
+            <p className="mt-3 text-sm leading-relaxed text-slate-300">Prooflight is the proof desk inside a governed agent harness. It shows who authorized a task, what scope applied, what happened, what evidence exists, and what can be safely claimed — on an append-only, model-agnostic ledger.</p>
             <ul className="mt-6 space-y-2.5 text-sm text-slate-200">
-              {["Append-only event trail per task", "Definition-of-Done & verification signals", "SHA-256 sealed closeouts", "Agent write-API (X-API-Key)", "Search + CSV / JSON export"].map((f) => (
+              {["Task → session → signal → evidence reconstruction", "Definition-of-Done & verification signals", "Confidence-graded evidence & claim boundary", "Tamper-evident SHA-256 event chain", "Proof packets — in-app, PDF & JSON", "Agent write-API (X-API-Key)"].map((f) => (
                 <li key={f} className="flex items-center gap-2.5"><CheckCircle2 className="h-4 w-4 text-emerald-400" /> {f}</li>
               ))}
             </ul>
+            <p className="mt-6 text-[11px] leading-relaxed text-slate-500">Tamper-evident where chained — not tamper-proof. Not a compliance, safety, or legal conclusion by itself.</p>
           </div>
           <div className="flex flex-col items-center justify-center p-8 text-center sm:p-10">
             <div className="flex h-14 w-14 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-400"><Lock className="h-7 w-7" strokeWidth={1.5} /></div>
-            <h3 className="mt-5 font-display text-lg font-semibold text-slate-900">Blackboard is locked</h3>
+            <h3 className="mt-5 font-display text-lg font-semibold text-slate-900">Prooflight is locked</h3>
             {isAdmin ? (
               <>
-                <p className="mt-1.5 max-w-sm text-sm text-slate-500">Enable the Blackboard add-on for your organization to start logging coordination evidence.</p>
+                <p className="mt-1.5 max-w-sm text-sm text-slate-500">Enable the Prooflight add-on for your organization to start producing proof packets.</p>
                 <button data-testid="bb-enable-btn" onClick={enable} disabled={busy} className="mt-6 inline-flex items-center gap-2 rounded-md bg-blue-600 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-60">
-                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Enable Blackboard
+                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Enable Prooflight
                 </button>
                 <p className="mt-3 text-[11px] text-slate-400">No charge in this environment — toggles your org entitlement.</p>
               </>
             ) : (
-              <p className="mt-1.5 max-w-sm text-sm text-slate-500">Ask an organization administrator to enable the Blackboard add-on in Settings.</p>
+              <p className="mt-1.5 max-w-sm text-sm text-slate-500">Ask an organization administrator to enable the Prooflight add-on in Settings.</p>
             )}
           </div>
         </div>
@@ -129,7 +130,7 @@ function Board({ user }) {
 
   return (
     <div>
-      <PageHeader title="Blackboard" subtitle="Append-only coordination-evidence ledger for AI-agent task work.">
+      <PageHeader title="Prooflight" subtitle="Proof desk for AI-assisted work — task, session, signal & evidence reconstruction.">
         <button data-testid="bb-export-csv" onClick={exportCsv} className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"><Download className="h-4 w-4" /> CSV</button>
         {user?.role === "admin" && (
           <button data-testid="bb-settings-btn" onClick={() => setOpenSettings(true)} className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"><Settings2 className="h-4 w-4" /> Settings</button>
@@ -416,7 +417,7 @@ function SettingsPanel() {
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="flex items-center gap-2"><Key className="h-5 w-5 text-blue-600" /> Blackboard settings</DialogTitle>
+        <DialogTitle className="flex items-center gap-2"><Key className="h-5 w-5 text-blue-600" /> Prooflight settings</DialogTitle>
         <DialogDescription>Manage agent write-API keys and the org entitlement.</DialogDescription>
       </DialogHeader>
       <div className="max-h-[65vh] space-y-5 overflow-y-auto pr-1">
@@ -462,7 +463,7 @@ function SettingsPanel() {
         <div className="flex items-center justify-between rounded-md border border-slate-200 p-4">
           <div>
             <p className="text-sm font-medium text-slate-800">Entitlement</p>
-            <p className="text-xs text-slate-500">Blackboard is enabled for this organization.</p>
+            <p className="text-xs text-slate-500">Prooflight is enabled for this organization.</p>
           </div>
           <button data-testid="bb-disable-btn" onClick={disable} className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50">Disable</button>
         </div>

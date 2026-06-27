@@ -4,15 +4,17 @@ import api, { apiError } from "@/lib/api";
 import { Card, Spinner } from "@/components/Primitives";
 import { BBStatusBadge, BBPriorityBadge } from "@/pages/Blackboard";
 import {
-  BB_STATUS, BB_OUTCOME, BB_CHECKPOINT, BB_SIGNAL, fmtDateTime,
+  BB_STATUS, BB_OUTCOME, BB_CHECKPOINT, BB_SIGNAL, BB_CONFIDENCE, BB_CLAIM, fmtDateTime,
 } from "@/lib/meta";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import {
   ArrowLeft, Loader2, Plus, Download, ShieldCheck, Hash, Link2, AlertTriangle,
   Flag, History, ListChecks, Target, Trophy, Trash2, Check, Paperclip, Database,
+  PackageCheck, ShieldQuestion, FileText, FileJson,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -21,6 +23,7 @@ export default function BlackboardTask() {
   const navigate = useNavigate();
   const [task, setTask] = useState(null);
   const [notFound, setNotFound] = useState(false);
+  const [packetOpen, setPacketOpen] = useState(false);
 
   const load = useCallback(() => {
     api.get(`/blackboard/tasks/${taskId}`)
@@ -29,14 +32,6 @@ export default function BlackboardTask() {
   }, [taskId]);
 
   useEffect(() => { load(); }, [load]);
-
-  const exportJson = () => {
-    api.get(`/blackboard/tasks/${taskId}/export`, { responseType: "blob" }).then((res) => {
-      const url = window.URL.createObjectURL(new Blob([res.data]));
-      const a = document.createElement("a"); a.href = url; a.download = `${taskId}.json`;
-      document.body.appendChild(a); a.click(); a.remove(); window.URL.revokeObjectURL(url);
-    }).catch((e) => toast.error(apiError(e)));
-  };
 
   if (notFound) return (
     <div className="py-20 text-center">
@@ -70,7 +65,7 @@ export default function BlackboardTask() {
         </div>
         <div className="flex items-center gap-2">
           <StatusControl task={task} onChange={load} />
-          <button data-testid="bb-export-json" onClick={exportJson} className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"><Download className="h-4 w-4" /> JSON</button>
+          <button data-testid="bb-proof-packet-btn" onClick={() => setPacketOpen(true)} className="inline-flex items-center gap-2 rounded-md bg-slate-900 px-3.5 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-800"><PackageCheck className="h-4 w-4" /> Proof Packet</button>
         </div>
       </div>
 
@@ -82,12 +77,14 @@ export default function BlackboardTask() {
           <Signals task={task} onChange={load} />
           <Artifacts task={task} onChange={load} />
           {closeout ? <CloseoutView closeout={closeout} /> : <CloseoutForm task={task} onChange={load} />}
+          <ClaimBoundary task={task} onChange={load} />
         </div>
         <div className="space-y-6">
           <SessionBind task={task} onChange={load} />
           <EventLog events={task.events || []} />
         </div>
       </div>
+      <ProofPacketDialog taskId={task.task_id} open={packetOpen} onOpenChange={setPacketOpen} onOverride={load} />
     </div>
   );
 }
@@ -415,12 +412,14 @@ const EVENT_LABEL = {
   "task.closeout": "Closed out (sealed)",
   "signal.resolved": "Signal resolved",
   "session.bound": "Bound to session",
+  "task.claim_boundary_set": "Claim boundary set",
+  "task.confidence_set": "Confidence graded",
 };
 
 function EventLog({ events }) {
   return (
     <SectionCard title="Append-only Event Log" icon={History} testId="bb-event-log">
-      <p className="mb-3 text-[11px] text-slate-400">{events.length} events · immutable</p>
+      <p className="mb-3 flex items-center gap-1.5 text-[11px] text-slate-400"><Hash className="h-3 w-3" /> {events.length} events · tamper-evident SHA-256 chain</p>
       <ol className="space-y-2.5 border-l border-slate-200 pl-4">
         {events.map((e) => (
           <li key={e.event_id} className="relative">
@@ -431,5 +430,195 @@ function EventLog({ events }) {
         ))}
       </ol>
     </SectionCard>
+  );
+}
+
+
+/* ---------------- Confidence badge + picker ---------------- */
+export function ConfidenceBadge({ value }) {
+  const m = BB_CONFIDENCE[value] || BB_CONFIDENCE.inferred;
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${m.badge}`}>
+      <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} /> {m.label}
+    </span>
+  );
+}
+
+function ConfidencePicker({ value, auto, onSet, testId }) {
+  const isOverride = value !== auto;
+  return (
+    <Select value={isOverride ? value : "auto"} onValueChange={onSet}>
+      <SelectTrigger data-testid={testId} className="h-7 w-40 text-xs"><SelectValue /></SelectTrigger>
+      <SelectContent>
+        <SelectItem value="auto">Auto · {BB_CONFIDENCE[auto]?.label || auto}</SelectItem>
+        {Object.keys(BB_CONFIDENCE).map((k) => <SelectItem key={k} value={k}>{BB_CONFIDENCE[k].label}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/* ---------------- Claim boundary editor ---------------- */
+function ClaimBoundary({ task, onChange }) {
+  const initial = () => {
+    const cb = task.claim_boundary || {};
+    const o = {};
+    BB_CLAIM.forEach((c) => { o[c.key] = (cb[c.key] || []).join("\n"); });
+    return o;
+  };
+  const [draft, setDraft] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+
+  const update = (key, val) => { setDraft({ ...draft, [key]: val }); setDirty(true); };
+  const save = async () => {
+    setBusy(true);
+    try {
+      const payload = {};
+      BB_CLAIM.forEach((c) => { payload[c.key] = draft[c.key].split("\n").map((s) => s.trim()).filter(Boolean); });
+      await api.put(`/blackboard/tasks/${task.task_id}/claim-boundary`, payload);
+      toast.success("Claim boundary saved");
+      setDirty(false);
+      onChange();
+    } catch (e) { toast.error(apiError(e)); } finally { setBusy(false); }
+  };
+
+  return (
+    <SectionCard title="Claim Boundary" icon={ShieldQuestion} testId="bb-claim-boundary"
+      action={dirty && <button data-testid="bb-claim-save" onClick={save} disabled={busy} className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-60">{busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Save</button>}>
+      <p className="mb-3 text-xs text-slate-500">What can be safely said about this work — grouped so reviewers never overstate it.</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {BB_CLAIM.map((c) => (
+          <div key={c.key} className={`rounded-md border p-2.5 ${c.ring}`}>
+            <p className={`mb-1.5 text-[11px] font-semibold uppercase tracking-wide ${c.accent}`}>{c.label}</p>
+            <Textarea data-testid={`bb-claim-${c.key}`} value={draft[c.key]} onChange={(e) => update(c.key, e.target.value)} rows={2} placeholder="One statement per line…" className="bg-white text-xs" />
+          </div>
+        ))}
+      </div>
+    </SectionCard>
+  );
+}
+
+/* ---------------- Proof Packet dialog ---------------- */
+function downloadBlob(path, filename) {
+  return api.get(path, { responseType: "blob" }).then((res) => {
+    const url = window.URL.createObjectURL(new Blob([res.data]));
+    const a = document.createElement("a"); a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove(); window.URL.revokeObjectURL(url);
+  });
+}
+
+function ProofPacketDialog({ taskId, open, onOpenChange, onOverride }) {
+  const [packet, setPacket] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const load = useCallback(() => {
+    if (!open) return;
+    setLoading(true);
+    api.get(`/blackboard/tasks/${taskId}/proof-packet`)
+      .then((r) => setPacket(r.data))
+      .catch((e) => toast.error(apiError(e)))
+      .finally(() => setLoading(false));
+  }, [taskId, open]);
+  useEffect(() => { load(); }, [load]);
+
+  const setConfidence = async (item_id, confidence) => {
+    try {
+      await api.patch(`/blackboard/tasks/${taskId}/confidence`, { item_id, confidence });
+      load(); onOverride && onOverride();
+    } catch (e) { toast.error(apiError(e)); }
+  };
+
+  const integ = packet?.integrity || {};
+  const verdict = integ.intact ? "Verified intact" : (integ.chained ? "Chain broken" : "No chain");
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-3xl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2"><PackageCheck className="h-5 w-5 text-slate-900" /> Proof Packet — {taskId}</DialogTitle>
+          <DialogDescription>Reconstruct AI-assisted work from instruction to proof packet.</DialogDescription>
+        </DialogHeader>
+
+        {loading || !packet ? <Spinner /> : (
+          <div className="space-y-5">
+            <div className="flex flex-wrap gap-2">
+              <button data-testid="bb-packet-pdf" onClick={() => downloadBlob(`/blackboard/tasks/${taskId}/proof-packet.pdf`, `proof_packet_${taskId}.pdf`).catch((e) => toast.error(apiError(e)))} className="inline-flex items-center gap-2 rounded-md bg-slate-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-slate-800"><FileText className="h-4 w-4" /> Download PDF</button>
+              <button data-testid="bb-packet-json" onClick={() => downloadBlob(`/blackboard/tasks/${taskId}/proof-packet.json`, `proof_packet_${taskId}.json`).catch((e) => toast.error(apiError(e)))} className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"><FileJson className="h-4 w-4" /> Download JSON</button>
+            </div>
+
+            {/* Integrity */}
+            <div className={`rounded-md border p-4 ${integ.intact ? "border-emerald-200 bg-emerald-50/60" : "border-amber-200 bg-amber-50/60"}`}>
+              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-600"><ShieldCheck className="h-4 w-4" /> Integrity — {verdict}</p>
+              <div className="mt-2 grid grid-cols-3 gap-3 text-sm">
+                <div><p className="text-[11px] text-slate-400">Events</p><p className="font-mono-data text-slate-800">{integ.total}</p></div>
+                <div><p className="text-[11px] text-slate-400">Chained</p><p className="font-mono-data text-slate-800">{integ.chained}</p></div>
+                <div><p className="text-[11px] text-slate-400">Status</p><p data-testid="bb-packet-integrity" className={`font-medium ${integ.intact ? "text-emerald-700" : "text-amber-700"}`}>{verdict}</p></div>
+              </div>
+              {integ.result_hash && <p className="mt-2 break-all font-mono-data text-[11px] text-slate-500"><Hash className="mr-1 inline h-3 w-3" />{integ.result_hash}</p>}
+            </div>
+
+            {/* Authorization & scope */}
+            <div className="grid gap-3 text-sm sm:grid-cols-2">
+              <div className="rounded-md border border-slate-200 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Authorization</p>
+                <p className="mt-1 text-slate-700">Owner: {packet.authorization?.owner || "—"}</p>
+                <p className="text-slate-700">By: {packet.authorization?.created_by?.name} {packet.authorization?.created_by?.type === "agent" && <span className="rounded bg-violet-100 px-1 text-[9px] font-semibold uppercase text-violet-700">agent</span>}</p>
+              </div>
+              <div className="rounded-md border border-slate-200 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Scope</p>
+                <p className="mt-1 text-slate-700">Tool: {packet.scope?.linked_tool || "—"}</p>
+                <p className="text-slate-700">DoD: {(packet.scope?.acceptance_criteria || []).filter((c) => c.done).length}/{(packet.scope?.acceptance_criteria || []).length} met</p>
+              </div>
+            </div>
+
+            {/* Evidence + confidence */}
+            <div>
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <p className="text-sm font-semibold text-slate-800">Evidence &amp; confidence</p>
+                {Object.entries(packet.confidence_summary || {}).filter(([, v]) => v > 0).map(([k, v]) => (
+                  <span key={k} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${(BB_CONFIDENCE[k] || {}).badge}`}>{(BB_CONFIDENCE[k] || {}).label}: {v}</span>
+                ))}
+              </div>
+              {(packet.evidence || []).length === 0 ? <p className="text-sm text-slate-400">No evidence items.</p> : (
+                <div className="overflow-hidden rounded-md border border-slate-200">
+                  <table className="w-full text-sm">
+                    <thead><tr className="border-b border-slate-200 bg-slate-50/60 text-left"><th className="px-3 py-2 text-[11px] font-semibold uppercase text-slate-500">Source</th><th className="px-3 py-2 text-[11px] font-semibold uppercase text-slate-500">Reference</th><th className="px-3 py-2 text-[11px] font-semibold uppercase text-slate-500">Confidence</th></tr></thead>
+                    <tbody>
+                      {packet.evidence.map((e) => (
+                        <tr key={e.id} className="border-b border-slate-100 last:border-0">
+                          <td className="px-3 py-2 text-slate-500">{e.source}</td>
+                          <td className="px-3 py-2"><span className="block max-w-xs truncate text-slate-700">{e.label}</span></td>
+                          <td className="px-3 py-2"><ConfidencePicker testId={`bb-conf-${e.id}`} value={e.confidence} auto={e.auto_confidence} onSet={(v) => setConfidence(e.id, v)} /></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Claim boundary */}
+            <div>
+              <p className="mb-2 text-sm font-semibold text-slate-800">Claim boundary</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {BB_CLAIM.map((c) => {
+                  const items = (packet.claim_boundary || {})[c.key] || [];
+                  return (
+                    <div key={c.key} className={`rounded-md border p-2.5 ${c.ring}`}>
+                      <p className={`text-[11px] font-semibold uppercase tracking-wide ${c.accent}`}>{c.label}</p>
+                      {items.length === 0 ? <p className="mt-1 text-xs text-slate-400">—</p> : (
+                        <ul className="mt-1 list-inside list-disc text-xs text-slate-700">{items.map((x, i) => <li key={i}>{x}</li>)}</ul>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <p className="border-t border-slate-100 pt-3 text-[11px] leading-relaxed text-slate-400">{packet.disclaimer}</p>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

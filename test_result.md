@@ -223,7 +223,7 @@ frontend:
     status_history:
         -working: "NA"
         -agent: "main"
-        -comment: "Built. Upsell/lock screen with admin Enable button (POST /entitlement); board with stat strip, queue tabs, search, sessions view, New-Task dialog (links to tools/incidents), admin Settings dialog (API key create/list/revoke + agent curl example). Task detail page: status control, intent/result, acceptance-criteria checkboxes (PUT /acceptance), typed checkpoint timeline, signals (raise/resolve), artifacts, closeout form -> shows SHA-256 hash, session bind, append-only event log. Nav shows PRO badge. Visually verified via screenshots (board + detail render correctly). Awaiting user go-ahead for automated UI testing."
+        -comment: "Built + reframed to 'Prooflight — Proof Desk'. Nav label 'Prooflight' (PRO), upsell hero 'Reconstruct AI-assisted work from instruction to proof packet'. Board (stat strip, queue tabs, search, sessions, New-Task dialog linking tools/incidents, admin Settings/API-keys). Task detail: status control, intent/result, DoD checkboxes, typed checkpoint timeline, signals raise/resolve, artifacts, closeout+SHA-256, session bind, hash-chained event log. NEW: 'Proof Packet' dialog (integrity seal verdict + chain head, confidence-graded evidence table with per-item override picker, 4-quadrant claim boundary, Download PDF + JSON) and an editable Claim Boundary section on the task. Visually verified via screenshots (board, detail, proof packet). Awaiting user go-ahead for automated UI testing."
 
 metadata:
   created_by: "main_agent"

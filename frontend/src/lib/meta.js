@@ -39,8 +39,24 @@ export const NAV = [
   { to: "/vendors", label: "Vendor Risk", icon: Building2 },
   { to: "/incidents", label: "Incidents", icon: AlertTriangle },
   { to: "/reviews", label: "Periodic Reviews", icon: CalendarClock },
-  { to: "/blackboard", label: "Blackboard", icon: Network, pro: true },
+  { to: "/blackboard", label: "Prooflight", icon: Network, pro: true },
   { to: "/team", label: "Team & Settings", icon: Users },
+];
+
+// Prooflight — evidence confidence classes
+export const BB_CONFIDENCE = {
+  "replay-verified": { label: "Replay-verified", badge: "bg-emerald-50 text-emerald-700 border-emerald-200", dot: "bg-emerald-500" },
+  "signed-only": { label: "Signed-only", badge: "bg-blue-50 text-blue-700 border-blue-200", dot: "bg-blue-500" },
+  "witnessed": { label: "Witnessed", badge: "bg-cyan-50 text-cyan-700 border-cyan-200", dot: "bg-cyan-500" },
+  "inferred": { label: "Inferred", badge: "bg-amber-50 text-amber-700 border-amber-200", dot: "bg-amber-500" },
+  "not-claimed": { label: "Not claimed", badge: "bg-slate-100 text-slate-600 border-slate-200", dot: "bg-slate-400" },
+};
+
+export const BB_CLAIM = [
+  { key: "verified", label: "Verified now", accent: "text-emerald-700", ring: "border-emerald-200 bg-emerald-50/50" },
+  { key: "design_partner", label: "Design-partner only", accent: "text-blue-700", ring: "border-blue-200 bg-blue-50/50" },
+  { key: "roadmap", label: "Roadmap", accent: "text-violet-700", ring: "border-violet-200 bg-violet-50/50" },
+  { key: "not_claimed", label: "Not claimed", accent: "text-slate-600", ring: "border-slate-200 bg-slate-50" },
 ];
 
 // if.blackboard task statuses & priorities

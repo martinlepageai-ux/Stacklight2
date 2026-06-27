@@ -55,3 +55,11 @@ Stacklight is an **AI Use Registry and Continuous Compliance Evidence Platform**
 - **Frontend**: `pages/Blackboard.jsx` (upsell gate → board with stat strip, queue tabs, search, sessions view, New-Task dialog, admin Settings dialog for API keys) + `pages/BlackboardTask.jsx` (full task detail with DoD checkboxes, checkpoint timeline, signals, artifacts, closeout+hash, session binding, event log). Nav item shows a **PRO** badge.
 - **Status**: Backend 6/6 test areas passed (entitlement, lifecycle, queues/stats/export, sessions, agent API, linking). Frontend built and visually verified; automated frontend test pending user go-ahead.
 - **Env note**: container had lost `.env` files; recreated `/app/backend/.env` (MONGO_URL, DB_NAME=stacklight, FRONTEND_URL) and `/app/frontend/.env` (REACT_APP_BACKEND_URL). DB starts empty.
+
+## Prooflight "Proof Desk" upgrade (2026-06-27, from synthesis IF-3845)
+- **Rebranded** the in-app surface from "Blackboard" to **Prooflight — the Proof Desk** (API paths stay `/api/blackboard`). Hero: *"Reconstruct AI-assisted work from instruction to proof packet."* Copy respects the safe-language list (no "compliance platform", "tamper-proof", "governance SaaS").
+- **Tamper-evidence**: `append_event` now builds a per-task **SHA-256 hash chain** (`idx`+`prev_hash`+`hash`); proof packet reports integrity `{total, chained, intact, head}`.
+- **Confidence classes** on every evidence item — `replay-verified / signed-only / witnessed / inferred / not-claimed` — auto-assigned by rules with **manual override** (`PATCH /tasks/{id}/confidence`).
+- **Claim Boundary** per task (`verified / design_partner / roadmap / not_claimed`) — `PUT /tasks/{id}/claim-boundary`; editable on the task and shown in the packet.
+- **Proof Packet** (`GET /tasks/{id}/proof-packet` + `.json` + `.pdf` via reportlab `proof_packet_pdf.py`): assembled instruction→proof bundle (authorization, scope, session lineage, acceptance, checkpoints, signals, confidence-graded evidence, claim boundary, integrity, events, disclaimer). In-app dialog with PDF/JSON download.
+- **Status**: Backend Proof Desk 6/6 areas passed (hash chain, confidence auto+override, claim boundary, packet JSON+PDF, gating/auth, regression). Frontend built + visually verified (board, detail, proof packet dialog).
