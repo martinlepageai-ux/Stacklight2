@@ -524,7 +524,16 @@ function ProofPacketDialog({ taskId, open, onOpenChange, onOverride }) {
   const setConfidence = async (item_id, confidence) => {
     try {
       await api.patch(`/blackboard/tasks/${taskId}/confidence`, { item_id, confidence });
-      load(); onOverride && onOverride();
+      setPacket((p) => {
+        if (!p) return p;
+        const evidence = (p.evidence || []).map((e) =>
+          e.id === item_id ? { ...e, confidence: confidence === "auto" ? e.auto_confidence : confidence } : e);
+        const summary = {};
+        Object.keys(BB_CONFIDENCE).forEach((k) => { summary[k] = 0; });
+        evidence.forEach((e) => { summary[e.confidence] = (summary[e.confidence] || 0) + 1; });
+        return { ...p, evidence, confidence_summary: summary };
+      });
+      onOverride && onOverride();
     } catch (e) { toast.error(apiError(e)); }
   };
 
@@ -541,6 +550,14 @@ function ProofPacketDialog({ taskId, open, onOpenChange, onOverride }) {
 
         {loading || !packet ? <Spinner /> : (
           <div className="space-y-5">
+            <div className="flex flex-wrap items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-mono-data text-slate-500">
+              <span className="rounded bg-slate-900 px-1.5 py-0.5 text-white">{packet.product_id || "if.blackboard"}</span>
+              <span>{packet.artifact_kind || "proof_packet"}</span>
+              <span className="text-slate-300">·</span>
+              <span>tenant {packet.tenant_id}</span>
+              <span className="text-slate-300">·</span>
+              <span>project {packet.project_id}</span>
+            </div>
             <div className="flex flex-wrap gap-2">
               <button data-testid="bb-packet-pdf" onClick={() => downloadBlob(`/blackboard/tasks/${taskId}/proof-packet.pdf`, `proof_packet_${taskId}.pdf`).catch((e) => toast.error(apiError(e)))} className="inline-flex items-center gap-2 rounded-md bg-slate-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-slate-800"><FileText className="h-4 w-4" /> Download PDF</button>
               <button data-testid="bb-packet-json" onClick={() => downloadBlob(`/blackboard/tasks/${taskId}/proof-packet.json`, `proof_packet_${taskId}.json`).catch((e) => toast.error(apiError(e)))} className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"><FileJson className="h-4 w-4" /> Download JSON</button>
@@ -612,6 +629,37 @@ function ProofPacketDialog({ taskId, open, onOpenChange, onOverride }) {
                     </div>
                   );
                 })}
+              </div>
+            </div>
+
+            {/* Receipts + Access */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-md border border-slate-200 p-3">
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Receipts</p>
+                {(packet.receipts || []).length === 0 ? <p className="text-xs text-slate-400">None.</p> : (
+                  <ul className="space-y-1.5">
+                    {packet.receipts.map((r, i) => (
+                      <li key={i} className="text-xs">
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600">{r.kind}</span>
+                        <span className="ml-1 text-slate-400">{r.scope}</span>
+                        <p className="mt-0.5 break-all font-mono-data text-[10px] text-slate-500">{r.ref}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="rounded-md border border-slate-200 p-3">
+                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Recent proof access</p>
+                {(packet.access_log_summary || []).length === 0 ? <p className="text-xs text-slate-400">No access recorded.</p> : (
+                  <ul className="space-y-1 text-xs text-slate-600">
+                    {packet.access_log_summary.slice(0, 6).map((a, i) => (
+                      <li key={i} className="flex items-center justify-between gap-2">
+                        <span className="truncate">{a.viewer}</span>
+                        <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">{a.surface}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </div>
 

@@ -42,8 +42,8 @@ ARTIFACT_KINDS = ["file", "url", "commit", "report", "other"]
 OUTCOMES = ["success", "partial", "blocked", "abandoned"]
 TASK_SEQ_START = 1000
 
-# Proof Desk: confidence grading + claim boundary
-CONFIDENCE_CLASSES = ["replay-verified", "signed-only", "witnessed", "inferred", "not-claimed"]
+# Proof Desk: confidence grading + claim boundary (canonical per if.rook harness spec 5001)
+CONFIDENCE_CLASSES = ["replay_verified", "signed_only", "witnessed", "operator_recorded", "inferred", "not_claimed"]
 CLAIM_KEYS = ["verified", "design_partner", "roadmap", "not_claimed"]
 EMPTY_CLAIM = {"verified": [], "design_partner": [], "roadmap": [], "not_claimed": []}
 
@@ -246,7 +246,12 @@ import re as _re
 
 
 def auto_confidence_artifact(a: dict) -> str:
-    return "witnessed" if a.get("kind") in ("commit", "url", "report", "file") else "inferred"
+    kind = a.get("kind")
+    if kind in ("url", "commit", "report"):
+        return "witnessed"
+    if kind == "file":
+        return "operator_recorded"
+    return "inferred"
 
 
 def auto_confidence_ref(ref: str) -> str:
@@ -259,14 +264,14 @@ def auto_confidence_ref(ref: str) -> str:
 def auto_confidence_closeout(task: dict) -> str:
     co = task.get("closeout") or {}
     if not co:
-        return "not-claimed"
+        return "not_claimed"
     verified = any(s.get("type") == "verification" and s.get("status") == "resolved"
                    for s in task.get("signals", []))
     if verified:
-        return "replay-verified"
+        return "replay_verified"
     if co.get("result_hash"):
-        return "signed-only"
-    return "inferred"
+        return "signed_only"
+    return "operator_recorded"
 
 
 def _eff(overrides: dict, item_id: str, auto: str) -> str:
@@ -321,10 +326,33 @@ async def build_proof_packet(org_id: str, task: dict) -> dict:
     integrity = verify_chain(events)
     integrity["result_hash"] = co.get("result_hash")
 
+    # Receipts (if.trace adjacency not wired natively; expose internal seals honestly)
+    receipts = []
+    if co.get("result_hash"):
+        receipts.append({"kind": "sha256", "scope": "closeout", "ref": co["result_hash"],
+                         "signed": False, "note": "Internal append-only seal; not an if.trace receipt."})
+    if integrity.get("head"):
+        receipts.append({"kind": "event_chain_head", "scope": "events", "ref": integrity["head"],
+                         "signed": False, "note": "Tamper-evident SHA-256 event-chain head."})
+
+    # Access log summary (who viewed/exported this proof surface)
+    access = await db.bb_access_log.find(
+        {"org_id": org_id, "task_id": task["task_id"]}, {"_id": 0}
+    ).sort("ts", -1).to_list(25)
+    access_summary = [{"viewer": a.get("viewer_name"), "viewer_type": a.get("viewer_type"),
+                       "surface": a.get("surface"), "ts": a.get("ts")} for a in access]
+
+    harness = task.get("harness", {}) or {}
     return {
+        "product_id": "if.blackboard",
+        "artifact_kind": "proof_packet",
         "packet_version": "1.0",
         "product": "Prooflight Proof Packet",
         "generated_at": now_iso(),
+        "generated_utc": now_iso(),
+        "tenant_id": org_id,
+        "workspace_id": org_id,
+        "project_id": task.get("linked_tool_id") or "default",
         "task": {
             "task_id": task["task_id"], "title": task.get("title"),
             "description": task.get("description"), "status": task.get("status"),
@@ -335,6 +363,10 @@ async def build_proof_packet(org_id: str, task: dict) -> dict:
             "created_by": task.get("created_by"),
             "owner": task.get("owner_label"),
             "created_at": task.get("created_at"),
+            "principal_id": harness.get("principal_id"),
+            "agent_id": harness.get("agent_id"),
+            "sid": harness.get("sid"),
+            "source_harness": harness.get("source_harness"),
         },
         "scope": {
             "linked_tool": task.get("linked_tool_name"),
@@ -343,18 +375,36 @@ async def build_proof_packet(org_id: str, task: dict) -> dict:
             "acceptance_criteria": task.get("acceptance_criteria", []),
         },
         "session_lineage": sessions,
+        "sessions": sessions,
         "checkpoints": task.get("checkpoints", []),
         "signals": task.get("signals", []),
         "evidence": evidence,
         "confidence_summary": summary,
+        "receipts": receipts,
+        "access_log_summary": access_summary,
+        "redactions": [],
         "closeout": co or None,
         "claim_boundary": {**EMPTY_CLAIM, **(task.get("claim_boundary") or {})},
         "integrity": integrity,
         "events": events,
-        "disclaimer": ("Confidence is self-asserted unless marked replay-verified. "
-                       "Append-only and tamper-evident where chained; not tamper-proof, "
-                       "and not a compliance, safety, or legal conclusion by itself."),
+        "disclaimer": ("Proof desk inside a governed agent harness (if.rook). Confidence is "
+                       "self-asserted unless marked replay_verified. Append-only and "
+                       "tamper-evident where chained; not tamper-proof, and not a compliance, "
+                       "safety, or legal conclusion by itself."),
     }
+
+
+async def record_access(org_id, task_id, user, surface):
+    await db.bb_access_log.insert_one({
+        "access_id": uid("acc"),
+        "org_id": org_id,
+        "task_id": task_id,
+        "viewer_id": user.get("user_id"),
+        "viewer_name": user.get("name"),
+        "viewer_type": "user",
+        "surface": surface,
+        "ts": now_iso(),
+    })
 
 
 # ---------------- core mutators (shared by UI + agent ingest) ----------------
@@ -383,6 +433,12 @@ async def core_create_task(org_id, actor, body: dict) -> dict:
         "closeout": None,
         "claim_boundary": {k: [] for k in CLAIM_KEYS},
         "confidence_overrides": {},
+        "harness": {
+            "agent_id": body.get("agent_id"),
+            "sid": body.get("sid"),
+            "principal_id": body.get("principal_id"),
+            "source_harness": body.get("source_harness"),
+        },
         "linked_tool_id": body.get("linked_tool_id"),
         "linked_tool_name": tool_name,
         "linked_incident_id": body.get("linked_incident_id"),
@@ -946,12 +1002,14 @@ async def set_confidence(task_id: str, body: ConfidenceSet, user: dict = Depends
 @bb_router.get("/tasks/{task_id}/proof-packet")
 async def proof_packet(task_id: str, user: dict = Depends(require_blackboard)):
     task = await get_task_or_404(user["org_id"], task_id)
+    await record_access(user["org_id"], task_id, user, "view")
     return await build_proof_packet(user["org_id"], task)
 
 
 @bb_router.get("/tasks/{task_id}/proof-packet.json")
 async def proof_packet_json(task_id: str, user: dict = Depends(require_blackboard)):
     task = await get_task_or_404(user["org_id"], task_id)
+    await record_access(user["org_id"], task_id, user, "export_json")
     packet = await build_proof_packet(user["org_id"], task)
     return Response(
         content=json.dumps(packet, indent=2, default=str),
@@ -964,6 +1022,7 @@ async def proof_packet_json(task_id: str, user: dict = Depends(require_blackboar
 async def proof_packet_pdf_ep(task_id: str, user: dict = Depends(require_blackboard)):
     from proof_packet_pdf import build_proof_packet_pdf
     task = await get_task_or_404(user["org_id"], task_id)
+    await record_access(user["org_id"], task_id, user, "export_pdf")
     packet = await build_proof_packet(user["org_id"], task)
     pdf = build_proof_packet_pdf(packet)
     return Response(
@@ -1052,6 +1111,11 @@ def agent_actor(key: dict, name: Optional[str] = None) -> dict:
 
 class IngestTaskCreate(TaskCreate):
     agent: Optional[str] = None
+    agent_id: Optional[str] = None
+    sid: Optional[str] = None
+    principal_id: Optional[str] = None
+    source_harness: Optional[str] = None
+    idempotency_key: Optional[str] = None
 
 
 class IngestCheckpoint(CheckpointCreate):
@@ -1068,8 +1132,23 @@ class IngestCloseout(CloseoutCreate):
 
 @bb_router.post("/ingest/tasks")
 async def ingest_create_task(body: IngestTaskCreate, key: dict = Depends(get_api_key_org)):
+    org_id = key["org_id"]
+    if body.idempotency_key:
+        prior = await db.bb_idempotency.find_one({"org_id": org_id, "key": body.idempotency_key}, {"_id": 0})
+        if prior:
+            return await get_task_or_404(org_id, prior["task_id"])
     payload = body.model_dump()
-    return await core_create_task(key["org_id"], agent_actor(key, payload.pop("agent", None)), payload)
+    payload.pop("idempotency_key", None)
+    actor = agent_actor(key, payload.pop("agent", None))
+    if body.agent_id:
+        actor["agent_id"] = body.agent_id
+    task = await core_create_task(org_id, actor, payload)
+    if body.idempotency_key:
+        await db.bb_idempotency.insert_one({
+            "org_id": org_id, "key": body.idempotency_key,
+            "task_id": task["task_id"], "ts": now_iso(),
+        })
+    return task
 
 
 @bb_router.get("/ingest/tasks/{task_id}")

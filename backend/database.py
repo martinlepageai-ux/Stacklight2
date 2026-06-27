@@ -34,3 +34,5 @@ async def ensure_indexes():
     await db.bb_sessions.create_index("org_id")
     await db.bb_api_keys.create_index("key_hash")
     await db.bb_counters.create_index("org_id", unique=True)
+    await db.bb_access_log.create_index([("org_id", 1), ("task_id", 1)])
+    await db.bb_idempotency.create_index([("org_id", 1), ("key", 1)], unique=True)

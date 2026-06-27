@@ -210,6 +210,20 @@ backend:
         -working: true
         -agent: "testing"
         -comment: "✓ COMPREHENSIVE PROOF DESK TESTING COMPLETED - ALL TESTS PASSED (6/6). Created task BB-1017 with full event chain (checkpoint, verification signal, artifact, closeout). TEST 1 (Hash Chain Integrity): Verified integrity object with total=6, chained=6, intact=true, 64-char head hash, 64-char result_hash matching closeout. All events properly chained. TEST 2 (Confidence Classes): Verified auto-confidence rules: artifact (url)='witnessed', closeout_refs 'https://e/1' and 'abc1234'='witnessed', 'just a note'='inferred', closeout seal='replay-verified' (due to resolved verification signal). Successfully tested confidence override (artifact to 'not-claimed'), verified auto_confidence preserved, cleared override back to 'witnessed'. Invalid confidence 'bogus' correctly rejected with 400. TEST 3 (Claim Boundary): Successfully set all four lists (verified, design_partner, roadmap, not_claimed), verified in proof packet. Partial update with only 'verified' correctly defaults other keys to []. TEST 4 (Proof Packet Downloads): JSON download returns 200, Content-Type application/json, correct Content-Disposition with filename, valid JSON structure with all required keys (task, authorization, scope, session_lineage, checkpoints, signals, evidence, confidence_summary, closeout, claim_boundary, integrity, events, disclaimer). PDF download returns 200, Content-Type application/pdf, correct Content-Disposition, starts with '%PDF-', size 4447 bytes. TEST 5 (Gating/Auth): Returns 401 without token, 200 with token, 404 for non-existent task. TEST 6 (Regression): Core endpoints still working (POST /tasks, GET /tasks?queue=open, GET /stats). All Proof Desk functionality verified and working correctly."
+  - task: "if.rook harness alignment: canonical proof-packet shape, 6 confidence classes, access log, ingest idempotency+harness fields"
+    implemented: true
+    working: true
+    file: "blackboard.py, proof_packet_pdf.py, database.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: "ALIGN to specs 5001/5002. (1) Confidence classes are now canonical snake_case + 6 total: replay_verified, signed_only, witnessed, operator_recorded, inferred, not_claimed. Auto-rules: artifact url/commit/report=witnessed, file=operator_recorded, other=inferred; closeout=replay_verified if resolved verification signal else signed_only if result_hash else operator_recorded; not_claimed when no closeout. (2) Proof packet now includes canonical fields: product_id='if.blackboard', artifact_kind='proof_packet', generated_utc, tenant_id(=org_id), workspace_id, project_id, receipts[] (closeout sha256 + event_chain_head), access_log_summary[], redactions[] — plus prior rich fields. Authorization adds principal_id/agent_id/sid/source_harness from task.harness. (3) record_access() logs every proof-packet view/export to bb_access_log; surfaces are view|export_json|export_pdf. (4) Agent ingest POST /ingest/tasks now accepts agent_id, sid, principal_id, source_harness, idempotency_key; idempotency_key dedupes (bb_idempotency unique on org_id+key) and returns the prior task. Smoke-tested OK. Needs formal verification. NOTE: old hyphenated confidence overrides are ignored gracefully (fall back to auto)."
+        -working: true
+        -agent: "testing"
+        -comment: "✓ COMPREHENSIVE IF.ROOK HARNESS ALIGNMENT TESTING COMPLETED - ALL TESTS PASSED (5/5 TEST AREAS). Created comprehensive test suite in /app/rook_harness_test.py covering all alignment requirements. TEST AREA 1 (Canonical Confidence Classes): Verified 6 snake_case classes (replay_verified, signed_only, witnessed, operator_recorded, inferred, not_claimed). Verified auto-confidence rules: file artifact='operator_recorded', url artifact='witnessed', closeout_ref 'https://e/1'='witnessed', closeout_ref 'plain note'='inferred', closeout seal='replay_verified' (resolved verification signal present). Verified confidence_summary has exactly 6 canonical keys. Successfully tested confidence override (valid confidence -> 200), invalid confidence 'replay-verified' (hyphen) correctly rejected with 400, override to 'signed_only' -> 200, clear override with 'auto' works correctly. TEST AREA 2 (Canonical Proof Packet Shape): Verified all 24 required top-level keys present (product_id, artifact_kind, packet_version, generated_utc, tenant_id, workspace_id, project_id, task, authorization, scope, sessions, session_lineage, checkpoints, signals, evidence, confidence_summary, receipts, access_log_summary, redactions, closeout, claim_boundary, integrity, events, disclaimer). Verified product_id='if.blackboard', artifact_kind='proof_packet'. Verified authorization includes principal_id, agent_id, sid, source_harness (null for UI-created tasks). Verified receipts includes sha256 closeout receipt (ref matches closeout result_hash) and event_chain_head receipt. Verified redactions=[]. TEST AREA 3 (Access Log): Called GET /proof-packet (view) multiple times, GET /proof-packet.json (export_json), GET /proof-packet.pdf (export_pdf). Verified access_log_summary is non-empty (9 entries) with required fields (viewer, viewer_type, surface, ts). Verified export_json, export_pdf, and view surfaces all appear in access log. TEST AREA 4 (Agent Ingest Alignment): Created API key with bbk_ prefix. Successfully created agent task with X-API-Key header (NO bearer) including agent_id, sid, principal_id, source_harness, idempotency_key. Verified task created with created_by.type='agent'. Verified proof-packet authorization fields: agent_id='agent-stable-1', sid='sid-123', principal_id='prin-9', source_harness='rook'. Verified idempotency: same idempotency_key returns same task_id (BB-1021), different idempotency_key creates new task (BB-1022). Verified invalid X-API-Key returns 401. TEST AREA 5 (Regression): Verified GET /stats -> 200, GET /tasks?queue=open -> 200, POST /tasks -> 200, PUT /claim-boundary -> 200 and echoed in proof-packet. All if.rook harness alignment requirements verified and working correctly."
 
 
 frontend:
@@ -372,3 +386,82 @@ agent_communication:
       Claim boundary management working. Proof packet downloads (JSON + PDF) working.
       
       RECOMMENDATION: Proof Desk implementation is complete and working. Main agent should summarize and finish.
+    -agent: "testing"
+    -message: |
+      ✓ IF.ROOK HARNESS ALIGNMENT TESTING COMPLETED - ALL TESTS PASSED (5/5 TEST AREAS)
+      
+      Created comprehensive test suite in /app/rook_harness_test.py covering all if.rook harness alignment requirements per specs 5001/5002.
+      Executed 50+ individual test assertions across 5 major test areas.
+      
+      TEST RESULTS SUMMARY:
+      ✓ TEST AREA 1: CANONICAL CONFIDENCE CLASSES (6, snake_case) - PASSED
+         - Verified 6 canonical snake_case classes: replay_verified, signed_only, witnessed, operator_recorded, inferred, not_claimed
+         - Verified auto-confidence rules:
+           * file artifact -> 'operator_recorded' ✓
+           * url artifact -> 'witnessed' ✓
+           * closeout_ref 'https://e/1' -> 'witnessed' ✓
+           * closeout_ref 'plain note' -> 'inferred' ✓
+           * closeout seal -> 'replay_verified' (resolved verification signal present) ✓
+         - Verified confidence_summary has exactly 6 canonical keys
+         - Confidence override tests:
+           * Valid confidence -> 200 ✓
+           * Invalid 'replay-verified' (hyphen) -> 400 ✓
+           * Override to 'signed_only' -> 200 ✓
+           * Clear override with 'auto' works correctly ✓
+      
+      ✓ TEST AREA 2: CANONICAL PROOF PACKET SHAPE - PASSED
+         - Verified all 24 required top-level keys present:
+           product_id, artifact_kind, packet_version, generated_utc, tenant_id, workspace_id, project_id,
+           task, authorization, scope, sessions, session_lineage, checkpoints, signals, evidence,
+           confidence_summary, receipts, access_log_summary, redactions, closeout, claim_boundary,
+           integrity, events, disclaimer
+         - Verified product_id == 'if.blackboard' ✓
+         - Verified artifact_kind == 'proof_packet' ✓
+         - Verified authorization includes: principal_id, agent_id, sid, source_harness ✓
+         - Verified source_harness == null for UI-created tasks ✓
+         - Verified receipts includes:
+           * sha256 closeout receipt (ref matches closeout result_hash) ✓
+           * event_chain_head receipt ✓
+         - Verified redactions == [] ✓
+      
+      ✓ TEST AREA 3: ACCESS LOG - PASSED
+         - Called GET /proof-packet (view) multiple times
+         - Called GET /proof-packet.json (export_json)
+         - Called GET /proof-packet.pdf (export_pdf)
+         - Verified access_log_summary is non-empty (9 entries)
+         - Verified all entries have required fields: viewer, viewer_type, surface, ts
+         - Verified surfaces appear in access log:
+           * view surface ✓
+           * export_json surface ✓
+           * export_pdf surface ✓
+      
+      ✓ TEST AREA 4: AGENT INGEST ALIGNMENT (X-API-Key + idempotency + harness fields) - PASSED
+         - Created API key with bbk_ prefix ✓
+         - Created agent task with X-API-Key header (NO bearer) ✓
+         - Verified task created with created_by.type == 'agent' ✓
+         - Verified harness fields in proof-packet authorization:
+           * agent_id == 'agent-stable-1' ✓
+           * sid == 'sid-123' ✓
+           * principal_id == 'prin-9' ✓
+           * source_harness == 'rook' ✓
+         - Idempotency tests:
+           * Same idempotency_key returns same task_id (BB-1021) ✓
+           * Different idempotency_key creates new task (BB-1022) ✓
+         - Invalid X-API-Key returns 401 ✓
+      
+      ✓ TEST AREA 5: REGRESSION - PASSED
+         - GET /api/blackboard/stats -> 200 ✓
+         - GET /api/blackboard/tasks?queue=open -> 200 ✓
+         - POST /tasks -> 200 ✓
+         - PUT /claim-boundary -> 200 and echoed in proof-packet ✓
+      
+      FUNCTIONAL CORRECTNESS: 100%
+      All if.rook harness alignment requirements verified and working correctly.
+      Canonical confidence classes (6, snake_case) working as specified.
+      Canonical proof packet shape with all required fields present.
+      Access log tracking all proof-packet views and exports.
+      Agent ingest API with X-API-Key authentication, idempotency, and harness fields working correctly.
+      All regression tests passing.
+      
+      RECOMMENDATION: if.rook harness alignment implementation is complete and production-ready. Main agent should summarize and finish.
+

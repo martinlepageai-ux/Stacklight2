@@ -16,11 +16,12 @@ SLATE = colors.HexColor("#475569")
 GREY = colors.HexColor("#e2e8f0")
 
 CONF_COLOR = {
-    "replay-verified": colors.HexColor("#059669"),
-    "signed-only": colors.HexColor("#2563eb"),
+    "replay_verified": colors.HexColor("#059669"),
+    "signed_only": colors.HexColor("#2563eb"),
     "witnessed": colors.HexColor("#0891b2"),
+    "operator_recorded": colors.HexColor("#7c3aed"),
     "inferred": colors.HexColor("#d97706"),
-    "not-claimed": colors.HexColor("#64748b"),
+    "not_claimed": colors.HexColor("#64748b"),
 }
 
 
@@ -73,7 +74,8 @@ def build_proof_packet_pdf(packet: dict) -> bytes:
                        ParagraphStyle("brand", textColor=BLUE, fontSize=10, leading=12)))
     s.append(Paragraph(f"Proof Packet — {escape(t.get('task_id', ''))}", ss["H1S"]))
     s.append(Paragraph(escape(t.get("title", "")), ss["Sub"]))
-    s.append(Paragraph(f"Reconstruct AI-assisted work from instruction to proof packet · generated {escape(packet.get('generated_at', ''))}", ss["Sub"]))
+    s.append(Paragraph(f"Reconstruct AI-assisted work from instruction to proof packet · generated {escape(packet.get('generated_utc', packet.get('generated_at', '')))}", ss["Sub"]))
+    s.append(Paragraph(f"{escape(packet.get('product_id', 'if.blackboard'))} · {escape(packet.get('artifact_kind', 'proof_packet'))} · tenant {escape(packet.get('tenant_id', ''))}", ss["Sub"]))
     s.append(HRFlowable(width="100%", thickness=1, color=GREY, spaceBefore=6, spaceAfter=4))
 
     # Authorization & scope
@@ -157,6 +159,23 @@ def build_proof_packet_pdf(packet: dict) -> bytes:
         ("Chain status", verdict),
         ("Chain head", integ.get("head") or "—"),
     ], ss))
+
+    # Receipts
+    receipts = packet.get("receipts", [])
+    if receipts:
+        s.append(Paragraph("Receipts", ss["Sect"]))
+        for r in receipts:
+            s.append(Paragraph(f"<b>{escape(r.get('kind'))}</b> ({escape(r.get('scope'))}) — {escape(r.get('note', ''))}", ss["Label"]))
+            s.append(Paragraph(escape(r.get("ref", "")), ss["Mono"]))
+
+    # Access log summary
+    access = packet.get("access_log_summary", [])
+    s.append(Paragraph("Access Log", ss["Sect"]))
+    if access:
+        for a in access[:12]:
+            s.append(_p(f"{a.get('ts', '')} · {a.get('viewer', '—')} · {a.get('surface', '')}", ss))
+    else:
+        s.append(_p("No proof-surface access recorded yet.", ss))
 
     s.append(Spacer(1, 10))
     s.append(HRFlowable(width="100%", thickness=0.5, color=GREY, spaceAfter=4))

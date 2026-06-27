@@ -77,7 +77,8 @@ function Upsell({ isAdmin, onEnabled }) {
                 <li key={f} className="flex items-center gap-2.5"><CheckCircle2 className="h-4 w-4 text-emerald-400" /> {f}</li>
               ))}
             </ul>
-            <p className="mt-6 text-[11px] leading-relaxed text-slate-500">Tamper-evident where chained — not tamper-proof. Not a compliance, safety, or legal conclusion by itself.</p>
+            <p className="mt-6 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Module 1 of the if.rook harness — proof desk · alongside if.context · if.switchboard · if.trace</p>
+            <p className="mt-2 text-[11px] leading-relaxed text-slate-500">Tamper-evident where chained — not tamper-proof. Not a compliance, safety, or legal conclusion by itself.</p>
           </div>
           <div className="flex flex-col items-center justify-center p-8 text-center sm:p-10">
             <div className="flex h-14 w-14 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-400"><Lock className="h-7 w-7" strokeWidth={1.5} /></div>
