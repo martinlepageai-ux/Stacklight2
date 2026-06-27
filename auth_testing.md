@@ -11,7 +11,7 @@ response body AND set as an httpOnly cookie. Frontend uses `Authorization: Beare
 
 ## API tests
 ```
-API=https://stacklight-registry.preview.emergentagent.com
+API=https://paid-feature-module.preview.emergentagent.com
 # Login
 TOKEN=$(curl -s -X POST $API/api/auth/login -H "Content-Type: application/json" \
   -d '{"email":"admin@stacklight.io","password":"Stacklight!2025"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['token'])")

@@ -10,7 +10,7 @@ import uuid
 import pytest
 import requests
 
-BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "https://stacklight-registry.preview.emergentagent.com").rstrip("/")
+BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "https://paid-feature-module.preview.emergentagent.com").rstrip("/")
 ADMIN_EMAIL = "admin@stacklight.io"
 ADMIN_PASSWORD = "Stacklight!2025"
 
