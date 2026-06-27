@@ -80,9 +80,11 @@ export default function Layout({ children }) {
                   <Icon className="h-[18px] w-[18px]" strokeWidth={1.75} />
                   {item.label}
                 </span>
-                {badge > 0 && (
+                {item.pro ? (
+                  <span className="rounded bg-gradient-to-r from-blue-500 to-violet-500 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">Pro</span>
+                ) : badge > 0 ? (
                   <span className="rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-semibold text-white">{badge}</span>
-                )}
+                ) : null}
               </NavLink>
             );
           })}

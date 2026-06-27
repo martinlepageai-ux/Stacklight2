@@ -1,6 +1,6 @@
 import {
   LayoutDashboard, Database, ClipboardCheck, ShieldCheck,
-  Building2, AlertTriangle, CalendarClock, Users,
+  Building2, AlertTriangle, CalendarClock, Users, Network,
 } from "lucide-react";
 
 export const RISK_TIER = {
@@ -39,8 +39,50 @@ export const NAV = [
   { to: "/vendors", label: "Vendor Risk", icon: Building2 },
   { to: "/incidents", label: "Incidents", icon: AlertTriangle },
   { to: "/reviews", label: "Periodic Reviews", icon: CalendarClock },
+  { to: "/blackboard", label: "Blackboard", icon: Network, pro: true },
   { to: "/team", label: "Team & Settings", icon: Users },
 ];
+
+// if.blackboard task statuses & priorities
+export const BB_STATUS = {
+  open: { label: "Open", badge: "bg-slate-100 text-slate-700 border-slate-200", dot: "bg-slate-400" },
+  in_progress: { label: "In Progress", badge: "bg-blue-50 text-blue-700 border-blue-200", dot: "bg-blue-500" },
+  blocked: { label: "Blocked", badge: "bg-rose-50 text-rose-700 border-rose-200", dot: "bg-rose-500" },
+  in_review: { label: "In Review", badge: "bg-violet-50 text-violet-700 border-violet-200", dot: "bg-violet-500" },
+  done: { label: "Done", badge: "bg-emerald-50 text-emerald-700 border-emerald-200", dot: "bg-emerald-500" },
+  cancelled: { label: "Cancelled", badge: "bg-slate-100 text-slate-500 border-slate-200", dot: "bg-slate-300" },
+};
+
+export const BB_PRIORITY = {
+  low: { label: "Low", badge: "bg-slate-100 text-slate-600 border-slate-200" },
+  medium: { label: "Medium", badge: "bg-sky-50 text-sky-700 border-sky-200" },
+  high: { label: "High", badge: "bg-amber-50 text-amber-700 border-amber-200" },
+  critical: { label: "Critical", badge: "bg-rose-50 text-rose-700 border-rose-200" },
+};
+
+export const BB_OUTCOME = {
+  success: { label: "Success", badge: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+  partial: { label: "Partial", badge: "bg-amber-50 text-amber-700 border-amber-200" },
+  blocked: { label: "Blocked", badge: "bg-rose-50 text-rose-700 border-rose-200" },
+  abandoned: { label: "Abandoned", badge: "bg-slate-100 text-slate-600 border-slate-200" },
+};
+
+export const BB_CHECKPOINT = {
+  progress: { label: "Progress", color: "text-blue-600", ring: "ring-blue-200 bg-blue-50" },
+  last_verified: { label: "Last Verified", color: "text-emerald-600", ring: "ring-emerald-200 bg-emerald-50" },
+  next_step: { label: "Next Step", color: "text-sky-600", ring: "ring-sky-200 bg-sky-50" },
+  trap: { label: "Trap", color: "text-rose-600", ring: "ring-rose-200 bg-rose-50" },
+  open_question: { label: "Open Question", color: "text-violet-600", ring: "ring-violet-200 bg-violet-50" },
+  artifact_ref: { label: "Artifact", color: "text-slate-600", ring: "ring-slate-200 bg-slate-50" },
+};
+
+export const BB_SIGNAL = {
+  blocker: { label: "Blocker", badge: "bg-rose-50 text-rose-700 border-rose-200" },
+  help: { label: "Help", badge: "bg-amber-50 text-amber-700 border-amber-200" },
+  escalation: { label: "Escalation", badge: "bg-rose-100 text-rose-800 border-rose-300" },
+  verification: { label: "Verification", badge: "bg-emerald-50 text-emerald-700 border-emerald-200" },
+  note: { label: "Note", badge: "bg-slate-100 text-slate-600 border-slate-200" },
+};
 
 export function fmtDate(iso) {
   if (!iso) return "—";

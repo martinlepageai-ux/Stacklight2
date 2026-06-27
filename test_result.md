@@ -199,16 +199,16 @@ backend:
 
 frontend:
   - task: "Blackboard module UI (upsell gate, board, task detail, settings/api-keys)"
-    implemented: false
+    implemented: true
     working: "NA"
     file: "pages/Blackboard.jsx, pages/BlackboardTask.jsx"
     stuck_count: 0
     priority: "high"
-    needs_retesting: false
+    needs_retesting: true
     status_history:
         -working: "NA"
         -agent: "main"
-        -comment: "Frontend not built yet at time of backend testing."
+        -comment: "Built. Upsell/lock screen with admin Enable button (POST /entitlement); board with stat strip, queue tabs, search, sessions view, New-Task dialog (links to tools/incidents), admin Settings dialog (API key create/list/revoke + agent curl example). Task detail page: status control, intent/result, acceptance-criteria checkboxes (PUT /acceptance), typed checkpoint timeline, signals (raise/resolve), artifacts, closeout form -> shows SHA-256 hash, session bind, append-only event log. Nav shows PRO badge. Visually verified via screenshots (board + detail render correctly). Awaiting user go-ahead for automated UI testing."
 
 metadata:
   created_by: "main_agent"

@@ -21,6 +21,8 @@ import Vendors from "@/pages/Vendors";
 import Incidents from "@/pages/Incidents";
 import Reviews from "@/pages/Reviews";
 import Team from "@/pages/Team";
+import Blackboard from "@/pages/Blackboard";
+import BlackboardTask from "@/pages/BlackboardTask";
 
 function FullLoader() {
   return (
@@ -74,6 +76,8 @@ function AppRoutes() {
       <Route path="/vendors" element={<Protected><Vendors /></Protected>} />
       <Route path="/incidents" element={<Protected><Incidents /></Protected>} />
       <Route path="/reviews" element={<Protected><Reviews /></Protected>} />
+      <Route path="/blackboard" element={<Protected><Blackboard /></Protected>} />
+      <Route path="/blackboard/:taskId" element={<Protected><BlackboardTask /></Protected>} />
       <Route path="/team" element={<Protected><Team /></Protected>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
