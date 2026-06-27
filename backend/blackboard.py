@@ -42,6 +42,11 @@ ARTIFACT_KINDS = ["file", "url", "commit", "report", "other"]
 OUTCOMES = ["success", "partial", "blocked", "abandoned"]
 TASK_SEQ_START = 1000
 
+# Proof Desk: confidence grading + claim boundary
+CONFIDENCE_CLASSES = ["replay-verified", "signed-only", "witnessed", "inferred", "not-claimed"]
+CLAIM_KEYS = ["verified", "design_partner", "roadmap", "not_claimed"]
+EMPTY_CLAIM = {"verified": [], "design_partner": [], "roadmap": [], "not_claimed": []}
+
 
 # ---------------- helpers ----------------
 def now_iso() -> str:
@@ -79,6 +84,7 @@ async def next_task_id(org_id: str) -> str:
 
 async def append_event(org_id, stream, etype, actor, payload,
                        task_id=None, session_id=None, signal_id=None):
+    ts = now_iso()
     ev = {
         "event_id": uid("bbev"),
         "org_id": org_id,
@@ -89,10 +95,51 @@ async def append_event(org_id, stream, etype, actor, payload,
         "signal_id": signal_id,
         "actor": actor,
         "payload": payload or {},
-        "ts": now_iso(),
+        "ts": ts,
     }
+    # Per-task append-only hash chain (tamper-evident; not tamper-proof).
+    if task_id:
+        prev = await db.bb_events.find_one(
+            {"org_id": org_id, "task_id": task_id, "idx": {"$exists": True}},
+            sort=[("idx", -1)],
+        )
+        idx = (prev["idx"] + 1) if prev else 0
+        prev_hash = prev["hash"] if prev else ""
+        ev["idx"] = idx
+        ev["prev_hash"] = prev_hash
+        ev["hash"] = sha256_hex(_chain_core(ev))
     await db.bb_events.insert_one(ev)
     return clean(dict(ev))
+
+
+def _chain_core(ev: dict) -> dict:
+    """Stable subset of an event used to compute its chain hash."""
+    return {
+        "event_id": ev["event_id"], "org_id": ev["org_id"], "task_id": ev["task_id"],
+        "type": ev["type"], "actor_id": (ev.get("actor") or {}).get("id"),
+        "payload": ev.get("payload", {}), "ts": ev["ts"],
+        "idx": ev["idx"], "prev_hash": ev["prev_hash"],
+    }
+
+
+def verify_chain(events: list) -> dict:
+    """Recompute the per-task hash chain and report integrity."""
+    chained = sorted([e for e in events if "hash" in e and "idx" in e], key=lambda e: e["idx"])
+    intact = True
+    prev_hash = ""
+    for e in chained:
+        recomputed = sha256_hex(_chain_core({**e, "prev_hash": prev_hash}))
+        if e.get("prev_hash") != prev_hash or recomputed != e["hash"]:
+            intact = False
+            break
+        prev_hash = e["hash"]
+    return {
+        "total": len(events),
+        "chained": len(chained),
+        "unchained": len(events) - len(chained),
+        "intact": intact and len(chained) > 0,
+        "head": prev_hash,
+    }
 
 
 async def notify(org_id, ntype, title, message, link=None):
@@ -194,6 +241,122 @@ async def resolve_link_names(org_id, linked_tool_id, linked_incident_id):
     return tool_name, incident_title
 
 
+# ---------------- Proof Desk: confidence + proof packet ----------------
+import re as _re
+
+
+def auto_confidence_artifact(a: dict) -> str:
+    return "witnessed" if a.get("kind") in ("commit", "url", "report", "file") else "inferred"
+
+
+def auto_confidence_ref(ref: str) -> str:
+    ref = (ref or "").strip()
+    if _re.match(r"^https?://", ref) or _re.match(r"^[0-9a-f]{7,40}$", ref):
+        return "witnessed"
+    return "inferred"
+
+
+def auto_confidence_closeout(task: dict) -> str:
+    co = task.get("closeout") or {}
+    if not co:
+        return "not-claimed"
+    verified = any(s.get("type") == "verification" and s.get("status") == "resolved"
+                   for s in task.get("signals", []))
+    if verified:
+        return "replay-verified"
+    if co.get("result_hash"):
+        return "signed-only"
+    return "inferred"
+
+
+def _eff(overrides: dict, item_id: str, auto: str) -> str:
+    o = overrides.get(item_id)
+    return o if o in CONFIDENCE_CLASSES else auto
+
+
+async def build_proof_packet(org_id: str, task: dict) -> dict:
+    """Assemble the curated instruction -> proof bundle for a task."""
+    overrides = task.get("confidence_overrides", {}) or {}
+    events = await db.bb_events.find({"org_id": org_id, "task_id": task["task_id"]}, {"_id": 0}).to_list(5000)
+    events.sort(key=lambda e: (e.get("idx", 1_000_000), e.get("ts", "")))
+
+    # Evidence items (artifacts + sealed closeout evidence refs + closeout seal)
+    evidence = []
+    for a in task.get("artifact_refs", []):
+        auto = auto_confidence_artifact(a)
+        evidence.append({
+            "id": a["id"], "source": "artifact", "kind": a.get("kind"),
+            "ref": a.get("ref"), "label": a.get("label") or a.get("ref"),
+            "auto_confidence": auto, "confidence": _eff(overrides, a["id"], auto),
+        })
+    co = task.get("closeout") or {}
+    for i, ref in enumerate(co.get("evidence_refs", []) or []):
+        iid = f"ref:{i}"
+        auto = auto_confidence_ref(ref)
+        evidence.append({
+            "id": iid, "source": "closeout_ref", "kind": "evidence",
+            "ref": ref, "label": ref,
+            "auto_confidence": auto, "confidence": _eff(overrides, iid, auto),
+        })
+    if co:
+        auto = auto_confidence_closeout(task)
+        evidence.append({
+            "id": "closeout", "source": "closeout_seal", "kind": "seal",
+            "ref": co.get("result_hash"), "label": "Sealed closeout (SHA-256)",
+            "auto_confidence": auto, "confidence": _eff(overrides, "closeout", auto),
+        })
+
+    summary = {c: 0 for c in CONFIDENCE_CLASSES}
+    for e in evidence:
+        summary[e["confidence"]] = summary.get(e["confidence"], 0) + 1
+
+    # Session lineage
+    sessions = []
+    if task.get("session_ids"):
+        sessions = await db.bb_sessions.find(
+            {"org_id": org_id, "session_id": {"$in": task["session_ids"]}},
+            {"_id": 0, "session_id": 1, "label": 1, "agent": 1, "status": 1, "started_at": 1},
+        ).to_list(100)
+
+    integrity = verify_chain(events)
+    integrity["result_hash"] = co.get("result_hash")
+
+    return {
+        "packet_version": "1.0",
+        "product": "Prooflight Proof Packet",
+        "generated_at": now_iso(),
+        "task": {
+            "task_id": task["task_id"], "title": task.get("title"),
+            "description": task.get("description"), "status": task.get("status"),
+            "priority": task.get("priority"), "intent": task.get("intent"),
+            "result": task.get("result"),
+        },
+        "authorization": {
+            "created_by": task.get("created_by"),
+            "owner": task.get("owner_label"),
+            "created_at": task.get("created_at"),
+        },
+        "scope": {
+            "linked_tool": task.get("linked_tool_name"),
+            "linked_tool_id": task.get("linked_tool_id"),
+            "linked_incident": task.get("linked_incident_title"),
+            "acceptance_criteria": task.get("acceptance_criteria", []),
+        },
+        "session_lineage": sessions,
+        "checkpoints": task.get("checkpoints", []),
+        "signals": task.get("signals", []),
+        "evidence": evidence,
+        "confidence_summary": summary,
+        "closeout": co or None,
+        "claim_boundary": {**EMPTY_CLAIM, **(task.get("claim_boundary") or {})},
+        "integrity": integrity,
+        "events": events,
+        "disclaimer": ("Confidence is self-asserted unless marked replay-verified. "
+                       "Append-only and tamper-evident where chained; not tamper-proof, "
+                       "and not a compliance, safety, or legal conclusion by itself."),
+    }
+
+
 # ---------------- core mutators (shared by UI + agent ingest) ----------------
 async def core_create_task(org_id, actor, body: dict) -> dict:
     task_id = await next_task_id(org_id)
@@ -218,6 +381,8 @@ async def core_create_task(org_id, actor, body: dict) -> dict:
         "artifact_refs": [],
         "session_ids": [],
         "closeout": None,
+        "claim_boundary": {k: [] for k in CLAIM_KEYS},
+        "confidence_overrides": {},
         "linked_tool_id": body.get("linked_tool_id"),
         "linked_tool_name": tool_name,
         "linked_incident_id": body.get("linked_incident_id"),
@@ -452,6 +617,18 @@ class CloseoutCreate(BaseModel):
     result: str
     outcome: str = "success"
     evidence_refs: List[str] = Field(default_factory=list)
+
+
+class ClaimBoundaryUpdate(BaseModel):
+    verified: List[str] = Field(default_factory=list)
+    design_partner: List[str] = Field(default_factory=list)
+    roadmap: List[str] = Field(default_factory=list)
+    not_claimed: List[str] = Field(default_factory=list)
+
+
+class ConfidenceSet(BaseModel):
+    item_id: str
+    confidence: str  # one of CONFIDENCE_CLASSES, or "auto" to clear
 
 
 class SessionCreate(BaseModel):
@@ -736,6 +913,62 @@ async def export_task(task_id: str, user: dict = Depends(require_blackboard)):
         content=json.dumps(task, indent=2, default=str),
         media_type="application/json",
         headers={"Content-Disposition": f"attachment; filename={task_id}.json"},
+    )
+
+
+# ---------------- Proof Desk: claim boundary, confidence, proof packet ----------------
+@bb_router.put("/tasks/{task_id}/claim-boundary")
+async def set_claim_boundary(task_id: str, body: ClaimBoundaryUpdate, user: dict = Depends(require_blackboard)):
+    task = await get_task_or_404(user["org_id"], task_id)
+    cb = {k: [str(x).strip() for x in getattr(body, k) if str(x).strip()] for k in CLAIM_KEYS}
+    task["claim_boundary"] = cb
+    await append_event(user["org_id"], "task", "task.claim_boundary_set",
+                       actor_from_user(user), {"counts": {k: len(v) for k, v in cb.items()}}, task_id=task_id)
+    return await save_task(task)
+
+
+@bb_router.patch("/tasks/{task_id}/confidence")
+async def set_confidence(task_id: str, body: ConfidenceSet, user: dict = Depends(require_blackboard)):
+    if body.confidence not in CONFIDENCE_CLASSES and body.confidence != "auto":
+        raise HTTPException(400, f"Invalid confidence. One of {CONFIDENCE_CLASSES} or 'auto'")
+    task = await get_task_or_404(user["org_id"], task_id)
+    overrides = task.get("confidence_overrides", {}) or {}
+    if body.confidence == "auto":
+        overrides.pop(body.item_id, None)
+    else:
+        overrides[body.item_id] = body.confidence
+    task["confidence_overrides"] = overrides
+    await append_event(user["org_id"], "task", "task.confidence_set",
+                       actor_from_user(user), {"item_id": body.item_id, "confidence": body.confidence}, task_id=task_id)
+    return await save_task(task)
+
+
+@bb_router.get("/tasks/{task_id}/proof-packet")
+async def proof_packet(task_id: str, user: dict = Depends(require_blackboard)):
+    task = await get_task_or_404(user["org_id"], task_id)
+    return await build_proof_packet(user["org_id"], task)
+
+
+@bb_router.get("/tasks/{task_id}/proof-packet.json")
+async def proof_packet_json(task_id: str, user: dict = Depends(require_blackboard)):
+    task = await get_task_or_404(user["org_id"], task_id)
+    packet = await build_proof_packet(user["org_id"], task)
+    return Response(
+        content=json.dumps(packet, indent=2, default=str),
+        media_type="application/json",
+        headers={"Content-Disposition": f"attachment; filename=proof_packet_{task_id}.json"},
+    )
+
+
+@bb_router.get("/tasks/{task_id}/proof-packet.pdf")
+async def proof_packet_pdf_ep(task_id: str, user: dict = Depends(require_blackboard)):
+    from proof_packet_pdf import build_proof_packet_pdf
+    task = await get_task_or_404(user["org_id"], task_id)
+    packet = await build_proof_packet(user["org_id"], task)
+    pdf = build_proof_packet_pdf(packet)
+    return Response(
+        content=pdf, media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=proof_packet_{task_id}.pdf"},
     )
 
 

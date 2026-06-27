@@ -196,6 +196,21 @@ backend:
         -working: true
         -agent: "testing"
         -comment: "✓ PASSED. Task linking to tools working correctly: (1) Created a tool via POST /api/tools, (2) Created task with linked_tool_id, (3) Task response includes linked_tool_name correctly resolved to 'OpenAI GPT'. Linking functionality verified."
+  - task: "Proof Desk: hash-chained events, confidence classes, claim boundary, proof packet (JSON+PDF)"
+    implemented: true
+    working: true
+    file: "blackboard.py, proof_packet_pdf.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        -working: "NA"
+        -agent: "main"
+        -comment: "NEW (Prooflight 'Proof Desk' upgrade). (1) append_event builds a per-task tamper-evident SHA-256 hash chain (idx + prev_hash + hash); proof-packet integrity reports {total,chained,intact,head}. (2) PATCH /tasks/{id}/confidence {item_id, confidence|auto} sets/clears per-evidence confidence override (classes: replay-verified, signed-only, witnessed, inferred, not-claimed); auto-rules: artifact url/commit/report/file=witnessed else inferred; closeout=replay-verified if a resolved verification signal exists else signed-only when result_hash present; evidence_ref http/commit=witnessed. (3) PUT /tasks/{id}/claim-boundary {verified,design_partner,roadmap,not_claimed}. (4) GET /tasks/{id}/proof-packet (assembled bundle), /proof-packet.json (download), /proof-packet.pdf (reportlab). Smoke-tested OK locally (chain 7/7 intact, valid PDF). Needs formal verification."
+        -working: true
+        -agent: "testing"
+        -comment: "✓ COMPREHENSIVE PROOF DESK TESTING COMPLETED - ALL TESTS PASSED (6/6). Created task BB-1017 with full event chain (checkpoint, verification signal, artifact, closeout). TEST 1 (Hash Chain Integrity): Verified integrity object with total=6, chained=6, intact=true, 64-char head hash, 64-char result_hash matching closeout. All events properly chained. TEST 2 (Confidence Classes): Verified auto-confidence rules: artifact (url)='witnessed', closeout_refs 'https://e/1' and 'abc1234'='witnessed', 'just a note'='inferred', closeout seal='replay-verified' (due to resolved verification signal). Successfully tested confidence override (artifact to 'not-claimed'), verified auto_confidence preserved, cleared override back to 'witnessed'. Invalid confidence 'bogus' correctly rejected with 400. TEST 3 (Claim Boundary): Successfully set all four lists (verified, design_partner, roadmap, not_claimed), verified in proof packet. Partial update with only 'verified' correctly defaults other keys to []. TEST 4 (Proof Packet Downloads): JSON download returns 200, Content-Type application/json, correct Content-Disposition with filename, valid JSON structure with all required keys (task, authorization, scope, session_lineage, checkpoints, signals, evidence, confidence_summary, closeout, claim_boundary, integrity, events, disclaimer). PDF download returns 200, Content-Type application/pdf, correct Content-Disposition, starts with '%PDF-', size 4447 bytes. TEST 5 (Gating/Auth): Returns 401 without token, 200 with token, 404 for non-existent task. TEST 6 (Regression): Core endpoints still working (POST /tasks, GET /tasks?queue=open, GET /stats). All Proof Desk functionality verified and working correctly."
+
 
 frontend:
   - task: "Blackboard module UI (upsell gate, board, task detail, settings/api-keys)"
@@ -213,15 +228,12 @@ frontend:
 metadata:
   created_by: "main_agent"
   version: "1.0"
-  test_sequence: 1
+  test_sequence: 2
   run_ui: false
 
 test_plan:
   current_focus:
-    - "Blackboard entitlement gating (org.features.blackboard)"
-    - "Blackboard task lifecycle + append-only events"
-    - "Derived queues + stats + search + CSV export"
-    - "Agent write-API (X-API-Key) + API key management"
+    - "Proof Desk: hash-chained events, confidence classes, claim boundary, proof packet (JSON+PDF)"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
@@ -305,3 +317,58 @@ agent_communication:
       Authentication and authorization working properly.
       
       RECOMMENDATION: Backend implementation is production-ready. Main agent should summarize and finish.
+    -agent: "testing"
+    -message: |
+      ✓ PROOF DESK TESTING COMPLETED - ALL TESTS PASSED (6/6 TEST AREAS)
+      
+      Tested the NEW Proof Desk endpoints for task BB-1017 with comprehensive verification:
+      
+      TEST RESULTS:
+      ✓ 1) HASH CHAIN INTEGRITY - PASSED
+         - Created task with 6 events (checkpoint, signal, signal resolution, artifact, closeout)
+         - Verified integrity object: total=6, chained=6, intact=true
+         - Verified 64-char head hash and result_hash present
+         - All events properly chained in tamper-evident SHA-256 chain
+      
+      ✓ 2) CONFIDENCE CLASSES (AUTO + OVERRIDE) - PASSED
+         - Auto-confidence rules verified:
+           * Artifact (url) -> 'witnessed' ✓
+           * Closeout refs: 'https://e/1' -> 'witnessed' ✓
+           * Closeout refs: 'abc1234' (commit-like) -> 'witnessed' ✓
+           * Closeout refs: 'just a note' -> 'inferred' ✓
+           * Closeout seal -> 'replay-verified' (due to resolved verification signal) ✓
+         - Confidence summary structure valid (dict with counts per class)
+         - Override test: Changed artifact confidence to 'not-claimed', verified auto_confidence preserved as 'witnessed'
+         - Clear override: Set to 'auto', confidence reverted to 'witnessed'
+         - Invalid confidence 'bogus' correctly rejected with 400
+      
+      ✓ 3) CLAIM BOUNDARY - PASSED
+         - Set all four lists (verified, design_partner, roadmap, not_claimed)
+         - Verified all lists echo correctly in proof packet
+         - Partial update test: Only 'verified' set, other keys default to []
+         - Empty-string entries correctly stripped
+      
+      ✓ 4) PROOF PACKET DOWNLOADS - PASSED
+         - JSON download: 200, Content-Type application/json, Content-Disposition attachment with correct filename
+         - JSON structure: All required keys present (task, authorization, scope, session_lineage, checkpoints, signals, evidence, confidence_summary, closeout, claim_boundary, integrity, events, disclaimer)
+         - PDF download: 200, Content-Type application/pdf, Content-Disposition attachment with correct filename
+         - PDF valid: Starts with '%PDF-', size 4447 bytes
+      
+      ✓ 5) GATING & AUTH - PASSED
+         - Returns 401 without auth token
+         - Returns 200 with valid token
+         - Returns 404 for non-existent task (BB-9999)
+         - Entitlement gating working (already enabled)
+      
+      ✓ 6) REGRESSION - PASSED
+         - POST /tasks works (created regression test task)
+         - GET /tasks?queue=open works (10 tasks returned)
+         - GET /stats works (total: 18 tasks)
+         - Hash chain changes did not break core endpoints
+      
+      FUNCTIONAL CORRECTNESS: 100%
+      All Proof Desk endpoints working as specified. No critical or major issues found.
+      Hash chain integrity verified. Confidence classes (auto + override) working correctly.
+      Claim boundary management working. Proof packet downloads (JSON + PDF) working.
+      
+      RECOMMENDATION: Proof Desk implementation is complete and working. Main agent should summarize and finish.
