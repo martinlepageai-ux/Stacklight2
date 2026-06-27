@@ -27,3 +27,10 @@ async def ensure_indexes():
     await db.events.create_index("tool_id")
     await db.notifications.create_index("org_id")
     await db.invites.create_index("token")
+    # Blackboard (if.blackboard) module
+    await db.bb_tasks.create_index("org_id")
+    await db.bb_tasks.create_index([("org_id", 1), ("task_id", 1)], unique=True)
+    await db.bb_events.create_index([("org_id", 1), ("task_id", 1)])
+    await db.bb_sessions.create_index("org_id")
+    await db.bb_api_keys.create_index("key_hash")
+    await db.bb_counters.create_index("org_id", unique=True)

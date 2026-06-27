@@ -18,6 +18,7 @@ from models import (
 )
 from risk_engine import score_tool, score_vendor, intake_options, VENDOR_QUESTIONS
 from pdf_export import tool_evidence_pdf, org_summary_pdf
+from blackboard import bb_router
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("stacklight")
@@ -627,6 +628,7 @@ async def export_tool_pdf(tool_id: str, user: dict = Depends(get_current_user)):
 # ---------------- app wiring ----------------
 app.include_router(auth_router)
 app.include_router(api)
+app.include_router(bb_router)
 
 app.add_middleware(
     CORSMiddleware,

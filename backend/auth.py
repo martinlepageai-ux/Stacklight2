@@ -146,6 +146,7 @@ async def create_org(name: str) -> dict:
         "name": name,
         "industry": "Financial Services",
         "review_frequency_days": 365,
+        "features": {"blackboard": False},
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
     await db.organizations.insert_one(dict(org))
