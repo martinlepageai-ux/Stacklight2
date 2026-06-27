@@ -124,6 +124,11 @@ class SessionBody(BaseModel):
     session_id: str
 
 
+class ChangePasswordBody(BaseModel):
+    current_password: str | None = None
+    new_password: str
+
+
 # ---------- org bootstrap ----------
 async def create_org(name: str) -> dict:
     org = {
@@ -277,6 +282,41 @@ async def logout(request: Request, response: Response):
         await db.user_sessions.delete_one({"session_token": token})
     response.delete_cookie("session_token", path="/")
     return {"ok": True}
+
+
+@auth_router.post("/change-password")
+async def change_password(body: ChangePasswordBody, request: Request,
+                          user: dict = Depends(get_current_user)):
+    if len(body.new_password) < 6:
+        raise HTTPException(status_code=400, detail="New password must be at least 6 characters.")
+
+    full = await db.users.find_one({"user_id": user["user_id"]})
+    if not full:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    has_password = bool(full.get("password_hash"))
+    if has_password:
+        if not body.current_password or not verify_password(body.current_password, full["password_hash"]):
+            raise HTTPException(status_code=400, detail="Current password is incorrect.")
+        if verify_password(body.new_password, full["password_hash"]):
+            raise HTTPException(status_code=400, detail="New password must be different from the current password.")
+
+    # Read the active session token so we can keep this session and revoke all others
+    current_token = request.cookies.get("session_token")
+    if not current_token:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            current_token = auth_header[7:]
+
+    await db.users.update_one(
+        {"user_id": user["user_id"]},
+        {"$set": {"password_hash": hash_password(body.new_password), "auth_provider": "password"}},
+    )
+    # Invalidate every other session for this user (current session stays valid)
+    await db.user_sessions.delete_many(
+        {"user_id": user["user_id"], "session_token": {"$ne": current_token}}
+    )
+    return {"ok": True, "password_set": not has_password}
 
 
 # ---------- one-time first-run setup ----------

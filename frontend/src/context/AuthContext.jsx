@@ -87,8 +87,16 @@ export function AuthProvider({ children }) {
     setOrganization(null);
   };
 
+  const changePassword = async (currentPassword, newPassword) => {
+    const { data } = await api.post("/auth/change-password", {
+      current_password: currentPassword || null,
+      new_password: newPassword,
+    });
+    return data;
+  };
+
   return (
-    <AuthContext.Provider value={{ user, organization, loading, setupRequired, login, register, setup, googleSession, logout, refresh: loadMe, setOrganization }}>
+    <AuthContext.Provider value={{ user, organization, loading, setupRequired, login, register, setup, googleSession, logout, changePassword, refresh: loadMe, setOrganization }}>
       {children}
     </AuthContext.Provider>
   );

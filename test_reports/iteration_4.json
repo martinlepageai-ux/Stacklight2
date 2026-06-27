@@ -1,0 +1,35 @@
+{
+  "summary": "Verified CHANGE PASSWORD feature end-to-end (backend + frontend) plus full regression. Added TestChangePassword class (4 new tests) on top of existing 29-test regression suite. All 33 backend tests pass. Frontend Security card flow on /team verified via Playwright with a fresh throwaway registered user — admin password was NEVER touched.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "CHANGE PASSWORD validations verified (all on throwaway user): (a) wrong current_password -> 400 'Current password is incorrect.'; (b) new_password <6 chars -> 400 '...at least 6 characters.'; (c) new == current -> 400 'must be different'; (d) valid current+new -> 200 {ok:true, password_set:false}. After change, login with OLD pwd -> 401 and login with NEW pwd -> 200.",
+    "CHANGE PASSWORD session handling verified: the Bearer token used to perform the change still returns 200 on GET /api/auth/me; a separate prior Bearer token (obtained via independent /login for the same user) returns 401 on /me afterwards. Implementation in auth.py reads the current session token from cookie or Authorization header and deletes all OTHER sessions for the user — correct.",
+    "FRONTEND Security card on /team verified end-to-end: current-password-input, new-password-input, confirm-password-input, change-password-submit are all rendered for a password-auth user. Mismatched new/confirm shows change-password-error ('New passwords do not match.') and does NOT issue a POST to /api/auth/change-password (asserted via network listener). Valid submission shows a success toast ('Password updated. Your other sessions were signed out.') and clears the three input values.",
+    "ADMIN PASSWORD PRESERVED: every change-password test uses a freshly-registered TEST_pwtest_<uuid>@example.com / TEST_pwui_<uuid>@example.com user; admin@stacklight.io / Stacklight!2025 remains untouched (re-verified by passing TestAuth.test_login_admin and TestSecurityFixes.test_bearer_token_works_without_cookie at the end of the run).",
+    "REGRESSION green: setup-status -> false, POST /api/auth/setup -> 403, per-account lockout @ 8 fails -> 9th=429+Retry-After, dashboard counts, tools/approvals/regulatory/vendors/incidents/reviews/exports/notifications/team-invites all pass.",
+    "Minor: pytest emits one PytestRemovedIn10Warning for the class-scoped fixture `pw_user` defined as an instance method. Non-blocking but to silence in future iterations, convert to @classmethod or use module-scope. Did not modify to avoid unnecessary churn."
+  ],
+  "updated_files": [
+    "/app/backend/tests/backend_test.py (added TestChangePassword class with 4 tests covering all spec cases incl. session revocation across two parallel tokens)"
+  ],
+  "success_rate": {"backend": "100% (33/33)", "frontend": "100% (6/6 UI assertions)"},
+  "test_credentials": "admin@stacklight.io / Stacklight!2025 (from /app/memory/test_credentials.md) — unchanged after this run. Each change-password test creates a disposable TEST_pwtest_<uuid>@example.com user via /api/auth/register.",
+  "seed_data_creation": "Per-run disposable: TEST_pwtest_<uuid>@example.com (backend) and TEST_pwui_<uuid>@example.com (frontend). Plus existing per-run TEST_* tools/vendors/incidents/orgs. No shared test users.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Backend suite now 33 tests. Run: pytest /app/backend/tests/backend_test.py -v --junitxml=/app/test_reports/pytest/pytest_results.xml. TestChangePassword is the new class; uses a class-scoped throwaway user and tests are ordered alphabetically (a..d) so the rotation test runs last after the validation tests. NEVER run change-password tests against admin@stacklight.io. The /team Security card requires auth_provider==='password'; for Google-only users it switches to a 'Set password' variant (no current-password field) — not exercised here since Google OAuth cannot be automated.",
+  "rca of the issue": "N/A — no failures."
+}

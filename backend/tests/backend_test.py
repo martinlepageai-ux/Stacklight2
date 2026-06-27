@@ -474,6 +474,88 @@ class TestSetupFlow:
         )
 
 
+# ---------------- Change Password (authenticated) ----------------
+class TestChangePassword:
+    """POST /api/auth/change-password: validation, session-revocation, login rotation.
+    Uses a fresh throwaway user so admin@stacklight.io password is never touched."""
+
+    @pytest.fixture(scope="class")
+    def pw_user(self):
+        suffix = uuid.uuid4().hex[:10]
+        email = f"TEST_pwtest_{suffix}@example.com"
+        pwd_a = "OldPass!Strong1"
+        r = requests.post(f"{BASE_URL}/api/auth/register", json={
+            "email": email, "password": pwd_a, "name": f"PW Test {suffix}",
+            "org_name": f"TEST_PwOrg_{suffix}",
+        })
+        assert r.status_code == 200, r.text
+        return {"email": email, "password": pwd_a, "token_a": r.json()["token"]}
+
+    def test_a_wrong_current_password_returns_400(self, pw_user):
+        r = requests.post(f"{BASE_URL}/api/auth/change-password",
+                          headers={"Authorization": f"Bearer {pw_user['token_a']}"},
+                          json={"current_password": "definitely-wrong", "new_password": "BrandNew!Pw1"})
+        assert r.status_code == 400, r.text
+        assert "incorrect" in r.json().get("detail", "").lower()
+
+    def test_b_short_new_password_returns_400(self, pw_user):
+        r = requests.post(f"{BASE_URL}/api/auth/change-password",
+                          headers={"Authorization": f"Bearer {pw_user['token_a']}"},
+                          json={"current_password": pw_user["password"], "new_password": "abc"})
+        assert r.status_code == 400, r.text
+        assert "6 characters" in r.json().get("detail", "")
+
+    def test_c_new_equals_current_returns_400(self, pw_user):
+        r = requests.post(f"{BASE_URL}/api/auth/change-password",
+                          headers={"Authorization": f"Bearer {pw_user['token_a']}"},
+                          json={"current_password": pw_user["password"], "new_password": pw_user["password"]})
+        assert r.status_code == 400, r.text
+        assert "different" in r.json().get("detail", "").lower()
+
+    def test_d_session_revocation_and_password_rotation(self, pw_user):
+        # Obtain a SECOND token (token_b) via a fresh login BEFORE the change.
+        login_b = requests.post(f"{BASE_URL}/api/auth/login",
+                                json={"email": pw_user["email"], "password": pw_user["password"]})
+        assert login_b.status_code == 200, login_b.text
+        token_b = login_b.json()["token"]
+
+        # Both tokens must work before the change.
+        for tok in (pw_user["token_a"], token_b):
+            me = requests.get(f"{BASE_URL}/api/auth/me",
+                              headers={"Authorization": f"Bearer {tok}"})
+            assert me.status_code == 200, f"Pre-change /me failed for token: {me.status_code}"
+
+        # Change password using token_a.
+        new_pwd = "FreshPass!Strong2"
+        c = requests.post(f"{BASE_URL}/api/auth/change-password",
+                          headers={"Authorization": f"Bearer {pw_user['token_a']}"},
+                          json={"current_password": pw_user["password"], "new_password": new_pwd})
+        assert c.status_code == 200, c.text
+        body = c.json()
+        assert body.get("ok") is True
+
+        # token_a (the one used for change) should still be valid.
+        me_a = requests.get(f"{BASE_URL}/api/auth/me",
+                            headers={"Authorization": f"Bearer {pw_user['token_a']}"})
+        assert me_a.status_code == 200, f"Current session was unexpectedly revoked: {me_a.status_code}"
+
+        # token_b (another prior session) must now be revoked.
+        me_b = requests.get(f"{BASE_URL}/api/auth/me",
+                            headers={"Authorization": f"Bearer {token_b}"})
+        assert me_b.status_code == 401, f"Other session should be revoked, got {me_b.status_code}"
+
+        # Login with OLD password -> 401.
+        old_login = requests.post(f"{BASE_URL}/api/auth/login",
+                                  json={"email": pw_user["email"], "password": pw_user["password"]})
+        assert old_login.status_code == 401, f"Old password should be rejected, got {old_login.status_code}"
+
+        # Login with NEW password -> 200.
+        new_login = requests.post(f"{BASE_URL}/api/auth/login",
+                                  json={"email": pw_user["email"], "password": new_pwd})
+        assert new_login.status_code == 200, f"New password login failed: {new_login.status_code} {new_login.text}"
+        assert new_login.json()["user"]["email"] == pw_user["email"].lower()
+
+
 # ---------------- Per-account lockout (RUN LAST — uses disposable email) ----------------
 class TestAccountLockout:
     """Per-account login lockout (IP-independent): 8 fails -> 9th = 429 + Retry-After."""

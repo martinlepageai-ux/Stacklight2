@@ -6,7 +6,7 @@ import { ROLE_LABEL, fmtDate } from "@/lib/meta";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { UserPlus, Copy, Trash2, Check, Loader2 } from "lucide-react";
+import { UserPlus, Copy, Trash2, Check, Loader2, KeyRound } from "lucide-react";
 import { toast } from "sonner";
 
 export default function Team() {
@@ -55,8 +55,9 @@ export default function Team() {
           )}
         </div>
 
-        <div>
+        <div className="space-y-4">
           <OrgSettings org={organization} isAdmin={isAdmin} onSaved={refresh} />
+          <SecurityCard />
         </div>
       </div>
     </div>
@@ -114,6 +115,63 @@ function InviteRow({ inv, isAdmin, onChange }) {
         {isAdmin && <button data-testid="cancel-invite" onClick={cancel} className="rounded-md border border-slate-200 p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600"><Trash2 className="h-4 w-4" /></button>}
       </div>
     </div>
+  );
+}
+
+function SecurityCard() {
+  const { user, changePassword } = useAuth();
+  const hasPassword = user?.auth_provider === "password";
+  const [form, setForm] = useState({ current: "", next: "", confirm: "" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError("");
+    if (form.next !== form.confirm) { setError("New passwords do not match."); return; }
+    if (form.next.length < 6) { setError("New password must be at least 6 characters."); return; }
+    setBusy(true);
+    try {
+      const res = await changePassword(hasPassword ? form.current : "", form.next);
+      toast.success(res.password_set ? "Password set — you can now sign in with email." : "Password updated. Your other sessions were signed out.");
+      setForm({ current: "", next: "", confirm: "" });
+    } catch (err) { setError(apiError(err)); } finally { setBusy(false); }
+  };
+
+  return (
+    <Card className="p-5">
+      <h3 className="flex items-center gap-2 font-display text-base font-semibold text-slate-900">
+        <KeyRound className="h-4 w-4 text-blue-600" strokeWidth={1.75} /> Security
+      </h3>
+      <p className="mt-1 text-xs text-slate-500">
+        {hasPassword
+          ? "Rotate your password. Updating it signs out all your other sessions."
+          : "You signed in with Google. Set a password to also sign in with email."}
+      </p>
+      <form onSubmit={submit} className="mt-4 space-y-3">
+        {hasPassword && (
+          <div>
+            <Label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">Current password</Label>
+            <Input data-testid="current-password-input" type="password" required value={form.current} onChange={set("current")} placeholder="••••••••" />
+          </div>
+        )}
+        <div>
+          <Label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">New password</Label>
+          <Input data-testid="new-password-input" type="password" required minLength={6} value={form.next} onChange={set("next")} placeholder="At least 6 characters" />
+        </div>
+        <div>
+          <Label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">Confirm new password</Label>
+          <Input data-testid="confirm-password-input" type="password" required value={form.confirm} onChange={set("confirm")} placeholder="Re-enter new password" />
+        </div>
+        {error && <p data-testid="change-password-error" className="text-sm text-rose-600">{error}</p>}
+        <button data-testid="change-password-submit" type="submit" disabled={busy}
+          className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-60">
+          {busy && <Loader2 className="h-4 w-4 animate-spin" />} {hasPassword ? "Update password" : "Set password"}
+        </button>
+      </form>
+    </Card>
   );
 }
 
