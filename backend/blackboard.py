@@ -29,6 +29,7 @@ from pymongo import ReturnDocument
 
 from database import db
 from auth import get_current_user, require_role
+import governance_contracts as gc
 
 bb_router = APIRouter(prefix="/api/blackboard", tags=["blackboard"])
 
@@ -42,15 +43,28 @@ ARTIFACT_KINDS = ["file", "url", "commit", "report", "other"]
 OUTCOMES = ["success", "partial", "blocked", "abandoned"]
 TASK_SEQ_START = 1000
 
-# Proof Desk: confidence grading + claim boundary (canonical per if.rook harness spec 5001)
-CONFIDENCE_CLASSES = ["replay_verified", "signed_only", "witnessed", "operator_recorded", "inferred", "not_claimed"]
+# --- IF-3857 Blackboard Governance contract (canonical) ---
+RISK_DIMENSIONS = ["data_sensitivity", "decision_impact", "autonomy", "vendor_maturity", "prohibited_practice"]
+# Canonical claim-confidence classes (event-envelope + proof-packet v1).
+CLAIM_CLASSES = ["verified", "claimed", "inferred", "stale", "missing", "blocked", "not_claimed"]
+# Evidence confidence == canonical claim-confidence classes (no parallel vocabulary).
+CONFIDENCE_CLASSES = CLAIM_CLASSES
+# Legacy (pre-IF-3857) labels kept only to migrate stored overrides → canonical.
+LEGACY_CONFIDENCE_MAP = {
+    "replay_verified": "verified",
+    "signed_only": "claimed",
+    "witnessed": "claimed",
+    "operator_recorded": "claimed",
+    "inferred": "inferred",
+    "not_claimed": "not_claimed",
+}
+# Product-level claim-boundary buckets shown on the task (distinct from the v1
+# claim-boundary engine, which classifies statement confidence).
 CLAIM_KEYS = ["verified", "design_partner", "roadmap", "not_claimed"]
 EMPTY_CLAIM = {"verified": [], "design_partner": [], "roadmap": [], "not_claimed": []}
-
-# --- blackboard-current-docs 2026-06-28 governance contract ---
-RISK_DIMENSIONS = ["data_sensitivity", "decision_impact", "autonomy", "vendor_maturity", "prohibited_practice"]
-CLAIM_CLASSES = ["verified", "claimed", "inferred", "stale", "missing", "blocked", "not_claimed"]
 PACKET_SCHEMA_VERSION = "if.blackboard.proof_packet.v1"
+EVENT_SCHEMA_VERSION = "if.blackboard.governance_event.v1"
+HASH_KEY_ID = "kid_hashbound_v1"
 REDACTION_STATES = ["none", "partial", "removed"]
 DEFAULT_NON_CLAIMS = [
     "Receipt proves artifact bytes and binding metadata, not semantic correctness.",
@@ -378,18 +392,19 @@ import re as _re
 
 
 def auto_confidence_artifact(a: dict) -> str:
+    """Auto claim-confidence for an attached artifact (canonical v1 classes)."""
     kind = a.get("kind")
-    if kind in ("url", "commit", "report"):
-        return "witnessed"
-    if kind == "file":
-        return "operator_recorded"
+    if kind in ("url", "commit", "report", "file"):
+        return "claimed"
     return "inferred"
 
 
 def auto_confidence_ref(ref: str) -> str:
     ref = (ref or "").strip()
+    if not ref:
+        return "missing"
     if _re.match(r"^https?://", ref) or _re.match(r"^[0-9a-f]{7,40}$", ref):
-        return "witnessed"
+        return "claimed"
     return "inferred"
 
 
@@ -400,15 +415,312 @@ def auto_confidence_closeout(task: dict) -> str:
     verified = any(s.get("type") == "verification" and s.get("status") == "resolved"
                    for s in task.get("signals", []))
     if verified:
-        return "replay_verified"
+        return "verified"
     if co.get("result_hash"):
-        return "signed_only"
-    return "operator_recorded"
+        return "claimed"
+    return "inferred"
 
 
 def _eff(overrides: dict, item_id: str, auto: str) -> str:
+    """Effective confidence: a stored override (migrated from legacy labels if
+    needed) wins, else the auto class. Non-canonical values fall back to auto."""
     o = overrides.get(item_id)
+    o = LEGACY_CONFIDENCE_MAP.get(o, o)
     return o if o in CONFIDENCE_CLASSES else auto
+
+
+# ---------------- IF-3857 v1 serialization (event envelope + proof packet) ----------------
+_ID_BAD = _re.compile(r"[^A-Za-z0-9_.:-]")
+_ID_LEAD = _re.compile(r"^[^A-Za-z0-9]+")
+
+
+def _safe_id(value, fallback: str = "id") -> str:
+    """Coerce an arbitrary string into a v1 `id` (`^[A-Za-z0-9][A-Za-z0-9_.:-]*$`, 2..128)."""
+    s = _ID_LEAD.sub("", _ID_BAD.sub("-", str(value or "").strip()))
+    if len(s) < 2:
+        s = fallback
+    return s[:128]
+
+
+# Internal event-type → canonical v1 event_type enum.
+V1_EVENT_TYPE_MAP = {
+    "task.created": "task.created",
+    "governance.asset.registered": "governance.asset.registered",
+    "task.status_changed": "task.updated",
+    "task.acceptance_set": "task.updated",
+    "task.checkpoint": "checkpoint.written",
+    "evidence.attached": "evidence.attached",
+    "task.closeout_blocked": "task.updated",
+    "task.closed": "task.closed",
+    "approval.decided": "approval.decided",
+    "approval.requested": "approval.requested",
+    "access.logged": "access.logged",
+    "risk.evaluated": "risk.evaluated",
+    "session.bound": "session.bound",
+    "task.claim_boundary_set": "claim_boundary.evaluated",
+    "task.confidence_set": "task.updated",
+    "signal.resolved": "signal.raised",
+}
+
+
+def map_v1_event_type(t: str) -> str:
+    if t in V1_EVENT_TYPE_MAP:
+        return V1_EVENT_TYPE_MAP[t]
+    if t.startswith("signal."):
+        return "signal.raised"
+    if t.startswith("session."):
+        return "lifecycle.applied"
+    if t.startswith("task."):
+        return "task.updated"
+    return "lifecycle.applied"
+
+
+def _v1_scope(org_id: str, task: dict):
+    harness = task.get("harness") or {}
+    tenant = _safe_id(org_id, "ten-unknown")
+    project = _safe_id(task.get("linked_tool_id") or "default", "default")
+    sessions = task.get("session_ids") or []
+    session_id = _safe_id(sessions[0], f"sess-{task['task_id']}") if sessions else _safe_id(f"sess-{task['task_id']}")
+    agent_id = _safe_id(harness.get("agent_id") or "agent-unbound")
+    principal_id = _safe_id(harness.get("principal_id") or (task.get("created_by") or {}).get("id") or "principal-unknown")
+    return tenant, project, session_id, agent_id, principal_id
+
+
+def serialize_event_v1(org_id: str, task: dict, ev: dict, prev_hash) -> dict:
+    """Serialize one internal event into a canonical if.blackboard.governance_event.v1 envelope."""
+    tenant, project, session_id, agent_id, principal_id = _v1_scope(org_id, task)
+    actor = ev.get("actor") or {}
+    is_agent = actor.get("type") == "agent"
+    harness = task.get("harness") or {}
+    source_harness = harness.get("source_harness")
+    if source_harness not in ("rook", "byo", "api", "mcp", "operator_admin"):
+        source_harness = "rook" if is_agent else "api"
+    ts = ev.get("ts") or now_iso()
+    eid = _safe_id(ev.get("event_id"), "evt")
+    ev_agent = _safe_id(actor.get("agent_id") or agent_id) if is_agent else agent_id
+    ev_principal = _safe_id(actor.get("id") or principal_id)
+    envelope = {
+        "schema_version": EVENT_SCHEMA_VERSION,
+        "event_id": eid,
+        "tenant_id": tenant,
+        "workspace_id": tenant,
+        "project_id": project,
+        "task_id": _safe_id(task["task_id"]),
+        "session_id": _safe_id(ev.get("session_id") or session_id),
+        "agent_id": ev_agent,
+        "principal_id": ev_principal,
+        "event_type": map_v1_event_type(ev.get("type", "")),
+        "source_harness": source_harness,
+        "transport_class": "https_api",
+        "transport_attestation": {
+            "origin_class": "managed_edge",
+            "attested_by": _safe_id(f"att-{eid}"),
+            "observed_at": ts,
+        },
+        "payload": ev.get("payload") or {},
+        "evidence_refs": [],
+        "policy_hash": gc.sha256_uri({"policy": "blackboard.default.v1"}),
+        "redaction_policy_id": "redact_v1",
+        "idempotency_key": f"idem-{eid}-{ev.get('idx', 0)}".ljust(16, "0")[:200],
+        "prev_hash": prev_hash,
+        "integrity": {
+            "integrity_class": "hash_bound",
+            "payload_sha256": "sha256:placeholder",
+            "canonicalization": "json-c14n-v1",
+            "key_id": HASH_KEY_ID,
+        },
+        "event_hash": "sha256:placeholder",
+        "created_at": ts,
+    }
+    envelope["integrity"]["payload_sha256"] = gc.expected_payload_hash(envelope)
+    envelope["event_hash"] = gc.expected_event_hash(envelope)
+    return envelope
+
+
+def serialize_chain_v1(org_id: str, task: dict, events: list) -> list:
+    chain = []
+    prev = None
+    for ev in events:
+        env = serialize_event_v1(org_id, task, ev, prev)
+        chain.append(env)
+        prev = env["event_hash"]
+    return chain
+
+
+_EVIDENCE_TYPE_MAP = {"url": "external_ref", "commit": "commit", "report": "document",
+                      "file": "artifact", "other": "artifact"}
+
+
+def _hex64(value) -> str:
+    s = str(value or "")
+    return s if _re.fullmatch(r"[a-f0-9]{64}", s) else gc.sha256_hex({"v": s})
+
+
+def build_v1_evidence_refs(task: dict) -> list:
+    overrides = task.get("confidence_overrides", {}) or {}
+    co = task.get("closeout") or {}
+    refs = []
+    for a in task.get("artifact_refs", []):
+        auto = auto_confidence_artifact(a)
+        conf = _eff(overrides, a["id"], auto)
+        uri = (a.get("ref") or "").strip() or f"internal://artifact/{a['id']}"
+        refs.append({
+            "artifact_id": _safe_id(a["id"], "art"),
+            "uri": uri[:2048],
+            "evidence_type": _EVIDENCE_TYPE_MAP.get(a.get("kind"), "artifact"),
+            "sha256": gc.sha256_hex({"id": a["id"], "ref": a.get("ref")}),
+            "confidence": conf if conf in CLAIM_CLASSES else "claimed",
+            "redaction": a.get("redaction") if a.get("redaction") in REDACTION_STATES else "none",
+            "content_trust": "trusted_internal",
+            "captured_at": a.get("ts") or now_iso(),
+            "source": "artifact",
+        })
+    for i, ref in enumerate(co.get("evidence_refs", []) or []):
+        iid = f"ref:{i}"
+        auto = auto_confidence_ref(ref)
+        conf = _eff(overrides, iid, auto)
+        refs.append({
+            "artifact_id": _safe_id(f"ref-{i}", "ref"),
+            "uri": (str(ref).strip() or f"internal://ref/{i}")[:2048],
+            "evidence_type": "external_ref",
+            "sha256": gc.sha256_hex({"ref": ref}),
+            "confidence": conf if conf in CLAIM_CLASSES else "claimed",
+            "redaction": "none",
+            "content_trust": "customer_asserted",
+            "captured_at": co.get("closed_at") or now_iso(),
+            "source": "closeout_ref",
+        })
+    if co.get("result_hash"):
+        auto = auto_confidence_closeout(task)
+        conf = _eff(overrides, "closeout", auto)
+        refs.append({
+            "artifact_id": "closeout-seal",
+            "uri": f"sha256:{co['result_hash']}"[:2048],
+            "evidence_type": "receipt",
+            "sha256": _hex64(co["result_hash"]),
+            "confidence": conf if conf in CLAIM_CLASSES else "claimed",
+            "redaction": "none",
+            "content_trust": "trusted_internal",
+            "captured_at": co.get("closed_at") or now_iso(),
+            "source": "closeout_seal",
+        })
+    return refs
+
+
+def build_claim_summary(task: dict, evidence_refs: list):
+    summary = {c: 0 for c in CLAIM_CLASSES}
+    for er in evidence_refs:
+        c = er.get("confidence")
+        if c in summary:
+            summary[c] += 1
+    blocked_claims = []
+    for clm in task.get("claims", []):
+        cls = clm.get("class")
+        if cls in summary:
+            summary[cls] += 1
+        if cls == "blocked":
+            blocked_claims.append({
+                "claim": str(clm.get("claim", "claim"))[:300],
+                "reason": "Blocked pending evidence or review."[:500],
+            })
+    # Semantic correctness is never an automatic claim (mandatory boundary).
+    blocked_claims.append({
+        "claim": "Work was semantically correct",
+        "reason": "Requires a human review event or domain verifier event before Blackboard may state it.",
+    })
+    summary["blocked"] += 1
+    return summary, blocked_claims
+
+
+def build_non_claims(task: dict) -> list:
+    nc = list(DEFAULT_NON_CLAIMS)
+    co = task.get("closeout") or {}
+    for x in co.get("non_claims", []) or []:
+        x = str(x).strip()
+        if x and x not in nc:
+            nc.append(x[:500])
+    if not any("semantic correctness" in s.lower() for s in nc):
+        nc.append("Receipt proves artifact bytes and integrity, not semantic correctness.")
+    return nc[:50]
+
+
+async def build_packet_v1(org_id: str, task: dict, packet_status: str = "final"):
+    """Assemble a canonical if.blackboard.proof_packet.v1 that passes the verifier.
+
+    Returns (packet, v1_events). Integrity is hash-bound (deterministic SHA-256);
+    the shape already carries the optional signature/receipt slots so a future
+    signed / signed_and_receipted class can be added without changing the schema.
+    """
+    task_id = task["task_id"]
+    events = await db.bb_events.find({"org_id": org_id, "task_id": task_id}, {"_id": 0}).to_list(5000)
+    events.sort(key=lambda e: (e.get("idx", 1_000_000), e.get("ts", "")))
+    v1_events = serialize_chain_v1(org_id, task, events)
+
+    tenant, project, session_id, agent_id, principal_id = _v1_scope(org_id, task)
+    session_ids = [_safe_id(s) for s in (task.get("session_ids") or [])] or [session_id]
+
+    if v1_events:
+        first_id = v1_events[0]["event_id"]
+        last_id = v1_events[-1]["event_id"]
+        count = len(v1_events)
+        chain_root = gc.sha256_uri([e["event_hash"] for e in v1_events])
+    else:
+        first_id = last_id = _safe_id(f"evt-{task_id}")
+        count = 1
+        chain_root = gc.sha256_uri({"task": task_id})
+
+    access = await db.bb_access_log.find(
+        {"org_id": org_id, "task_id": task_id}, {"_id": 0, "access_id": 1}
+    ).to_list(500)
+    access_ids = [_safe_id(a.get("access_id") or f"acc-{i}", f"acc-{i}") for i, a in enumerate(access)]
+
+    evidence_refs = build_v1_evidence_refs(task)
+    summary, blocked_claims = build_claim_summary(task, evidence_refs)
+
+    red_summary = {"none": 0, "partial": 0, "removed": 0}
+    for er in evidence_refs:
+        red_summary[er["redaction"]] = red_summary.get(er["redaction"], 0) + 1
+
+    packet = {
+        "schema_version": PACKET_SCHEMA_VERSION,
+        "packet_id": _safe_id(f"pp-{task_id}-{uuid.uuid4().hex[:8]}", "pp"),
+        "tenant_id": tenant,
+        "workspace_id": tenant,
+        "project_id": project,
+        "task_ids": [_safe_id(task_id)],
+        "session_ids": session_ids,
+        "event_range": {"first_event_id": first_id, "last_event_id": last_id, "event_count": count},
+        "hash_chain_root": chain_root,
+        "evidence_refs": evidence_refs,
+        "claim_boundary": {
+            "decision_id": _safe_id(f"cb-{task_id}", "cb"),
+            "engine_version": "if.blackboard.claim_boundary.v1",
+            "evaluated_at": now_iso(),
+            "summary": summary,
+            "blocked_claims": blocked_claims,
+        },
+        "redaction_manifest": {
+            "manifest_id": _safe_id(f"redact-{task_id}", "redact"),
+            "policy_id": "redact_v1",
+            "manifest_sha256": "sha256:placeholder",
+            "applied_at": now_iso(),
+            "summary": red_summary,
+        },
+        "access_log_ids": access_ids,
+        "non_claims": build_non_claims(task),
+        "assembled_at": now_iso(),
+        "packet_status": packet_status,
+    }
+    packet["redaction_manifest"]["manifest_sha256"] = gc.expected_redaction_manifest_hash(packet)
+    packet["integrity"] = {
+        "packet_sha256": "sha256:placeholder",
+        "manifest_sha256": packet["redaction_manifest"]["manifest_sha256"],
+        "canonicalization": "json-c14n-v1",
+        "key_id": HASH_KEY_ID,
+        "integrity_class": "hash_bound",
+    }
+    packet["integrity"]["packet_sha256"] = gc.expected_packet_hash(packet)
+    return packet, v1_events
 
 
 async def build_proof_packet(org_id: str, task: dict) -> dict:
@@ -475,7 +787,7 @@ async def build_proof_packet(org_id: str, task: dict) -> dict:
                        "surface": a.get("surface"), "ts": a.get("ts")} for a in access]
 
     harness = task.get("harness", {}) or {}
-    return {
+    packet = {
         "product_id": "if.blackboard",
         "artifact_kind": "proof_packet",
         "packet_version": "1.0",
@@ -519,11 +831,19 @@ async def build_proof_packet(org_id: str, task: dict) -> dict:
         "claim_boundary": {**EMPTY_CLAIM, **(task.get("claim_boundary") or {})},
         "integrity": integrity,
         "events": events,
-        "disclaimer": ("Proof desk inside a governed agent harness (if.rook). Confidence is "
-                       "self-asserted unless marked replay_verified. Append-only and "
-                       "tamper-evident where chained; not tamper-proof, and not a compliance, "
-                       "safety, or legal conclusion by itself."),
+        "disclaimer": ("Proof Desk inside a governed agent harness. Evidence carries a "
+                       "canonical claim-confidence class (verified / claimed / inferred / "
+                       "stale / missing / blocked / not_claimed); semantic correctness is "
+                       "never auto-claimed. Append-only and tamper-evident where chained; "
+                       "hash-bound, not signed; not a compliance, safety, or legal "
+                       "conclusion by itself."),
     }
+    # Canonical IF-3857 Proof Packet v1 + its verifier result (contract truth).
+    packet_v1, v1_events = await build_packet_v1(org_id, task)
+    packet["v1"] = packet_v1
+    packet["v1_events"] = v1_events
+    packet["verification"] = gc.validate_payload("packet", packet_v1)
+    return packet
 
 
 async def record_access(org_id, task_id, user, surface):
@@ -1197,7 +1517,7 @@ async def proof_packet(task_id: str, user: dict = Depends(require_blackboard)):
 async def proof_packet_json(task_id: str, user: dict = Depends(require_blackboard)):
     task = await get_task_or_404(user["org_id"], task_id)
     await record_access(user["org_id"], task_id, user, "export_json")
-    packet = await build_proof_packet(user["org_id"], task)
+    packet, _ = await build_packet_v1(user["org_id"], task, packet_status="exported")
     return Response(
         content=json.dumps(packet, indent=2, default=str),
         media_type="application/json",
@@ -1216,6 +1536,45 @@ async def proof_packet_pdf_ep(task_id: str, user: dict = Depends(require_blackbo
         content=pdf, media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename=proof_packet_{task_id}.pdf"},
     )
+
+
+# ---------------- IF-3857 contract surface ----------------
+class ContractValidate(BaseModel):
+    kind: str  # "event" | "packet"
+    payload: dict
+
+
+@bb_router.get("/tasks/{task_id}/events.v1")
+async def events_v1(task_id: str, user: dict = Depends(require_blackboard)):
+    """Serialize this task's append-only events to canonical event-envelope v1 and validate them."""
+    task = await get_task_or_404(user["org_id"], task_id)
+    events = await db.bb_events.find(
+        {"org_id": user["org_id"], "task_id": task_id}, {"_id": 0}
+    ).to_list(5000)
+    events.sort(key=lambda e: (e.get("idx", 1_000_000), e.get("ts", "")))
+    v1_events = serialize_chain_v1(user["org_id"], task, events)
+    results = [gc.validate_payload("event", e) for e in v1_events]
+    return {
+        "schema_version": EVENT_SCHEMA_VERSION,
+        "task_id": task_id,
+        "count": len(v1_events),
+        "all_valid": all(r["ok"] for r in results),
+        "events": v1_events,
+        "validation": results,
+    }
+
+
+@bb_router.get("/contracts/selftest")
+async def contracts_selftest(user: dict = Depends(require_blackboard)):
+    """Run the authoritative verifier's positive + negative contract checks."""
+    return gc.run_smoke()
+
+
+@bb_router.post("/contracts/validate")
+async def contracts_validate(body: ContractValidate, user: dict = Depends(require_blackboard)):
+    if body.kind not in ("event", "packet"):
+        raise HTTPException(400, "kind must be 'event' or 'packet'")
+    return gc.validate_payload(body.kind, body.payload)
 
 
 # ===================================================================

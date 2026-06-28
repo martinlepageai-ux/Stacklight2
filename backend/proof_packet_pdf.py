@@ -16,12 +16,13 @@ SLATE = colors.HexColor("#475569")
 GREY = colors.HexColor("#e2e8f0")
 
 CONF_COLOR = {
-    "replay_verified": colors.HexColor("#059669"),
-    "signed_only": colors.HexColor("#2563eb"),
-    "witnessed": colors.HexColor("#0891b2"),
-    "operator_recorded": colors.HexColor("#7c3aed"),
+    "verified": colors.HexColor("#059669"),
+    "claimed": colors.HexColor("#2563eb"),
     "inferred": colors.HexColor("#d97706"),
-    "not_claimed": colors.HexColor("#64748b"),
+    "stale": colors.HexColor("#b45309"),
+    "missing": colors.HexColor("#64748b"),
+    "blocked": colors.HexColor("#e11d48"),
+    "not_claimed": colors.HexColor("#94a3b8"),
 }
 
 
@@ -159,6 +160,38 @@ def build_proof_packet_pdf(packet: dict) -> bytes:
         ("Chain status", verdict),
         ("Chain head", integ.get("head") or "—"),
     ], ss))
+
+    # Proof Packet v1 — contract truth (IF-3857 canonical)
+    v1 = packet.get("v1") or {}
+    if v1:
+        v1_integ = v1.get("integrity", {})
+        v1_cb = v1.get("claim_boundary", {})
+        v1_summary = v1_cb.get("summary", {})
+        v1_red = (v1.get("redaction_manifest") or {}).get("summary", {})
+        v1_range = v1.get("event_range", {})
+        ver = packet.get("verification", {})
+        s.append(Paragraph("Proof Packet v1 — Contract Truth", ss["Sect"]))
+        s.append(_kv([
+            ("Schema", v1.get("schema_version")),
+            ("Packet id", v1.get("packet_id")),
+            ("Integrity class", v1_integ.get("integrity_class")),
+            ("Contract valid", "YES" if ver.get("ok") else "NO"),
+            ("Event range", f"{v1_range.get('first_event_id', '—')} → {v1_range.get('last_event_id', '—')} ({v1_range.get('event_count', 0)})"),
+        ], ss))
+        s.append(Spacer(1, 3))
+        s.append(Paragraph("Claim-boundary summary", ss["Label"]))
+        s.append(_p(", ".join(f"{k}: {v}" for k, v in v1_summary.items()), ss))
+        s.append(Paragraph("Redaction manifest", ss["Label"]))
+        s.append(_p("none: {none}, partial: {partial}, removed: {removed}".format(
+            none=v1_red.get("none", 0), partial=v1_red.get("partial", 0), removed=v1_red.get("removed", 0)), ss))
+        s.append(Paragraph("packet_sha256", ss["Label"]))
+        s.append(Paragraph(escape(v1_integ.get("packet_sha256", "—")), ss["Mono"]))
+        s.append(Paragraph("hash_chain_root", ss["Label"]))
+        s.append(Paragraph(escape(v1.get("hash_chain_root", "—")), ss["Mono"]))
+        nc = v1.get("non_claims", [])
+        if nc:
+            s.append(Paragraph("Non-claims", ss["Label"]))
+            s.append(ListFlowable([ListItem(_p(x, ss)) for x in nc], bulletType="bullet", leftIndent=10))
 
     # Receipts
     receipts = packet.get("receipts", [])

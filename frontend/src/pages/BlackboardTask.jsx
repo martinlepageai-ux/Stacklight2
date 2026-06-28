@@ -574,6 +574,60 @@ function ProofPacketDialog({ taskId, open, onOpenChange, onOverride }) {
               {integ.result_hash && <p className="mt-2 break-all font-mono-data text-[11px] text-slate-500"><Hash className="mr-1 inline h-3 w-3" />{integ.result_hash}</p>}
             </div>
 
+            {/* Proof Packet v1 — contract truth (IF-3857) */}
+            {packet.v1 && (() => {
+              const v1 = packet.v1;
+              const ver = packet.verification || {};
+              const sm = v1.claim_boundary?.summary || {};
+              const red = v1.redaction_manifest?.summary || {};
+              const range = v1.event_range || {};
+              return (
+                <div data-testid="bb-packet-v1" className="rounded-md border border-slate-200 bg-white p-4">
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-600"><PackageCheck className="h-4 w-4" /> Proof Packet v1 — contract truth</p>
+                    <span data-testid="bb-v1-valid" className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${ver.ok ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-rose-200 bg-rose-50 text-rose-700"}`}>{ver.ok ? <Check className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}{ver.ok ? "contract valid" : "contract invalid"}</span>
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-mono-data text-slate-500">{v1.integrity?.integrity_class}</span>
+                  </div>
+                  <div className="grid gap-2 text-[11px] font-mono-data text-slate-500 sm:grid-cols-2">
+                    <span>schema: {v1.schema_version}</span>
+                    <span>events: {range.first_event_id} → {range.last_event_id} ({range.event_count})</span>
+                  </div>
+
+                  <p className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Claim-boundary summary</p>
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {Object.entries(sm).map(([k, v]) => (
+                      <span key={k} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${(BB_CONFIDENCE[k] || {}).badge || "bg-slate-100 text-slate-600 border-slate-200"}`}>{(BB_CONFIDENCE[k] || {}).label || k}: {v}</span>
+                    ))}
+                  </div>
+                  {(v1.claim_boundary?.blocked_claims || []).length > 0 && (
+                    <ul className="mt-2 space-y-0.5 text-xs text-rose-700">
+                      {v1.claim_boundary.blocked_claims.map((b, i) => (
+                        <li key={i}><span className="font-medium">Blocked:</span> {b.claim} <span className="text-slate-400">— {b.reason}</span></li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Redaction manifest</p>
+                      <p className="mt-1 text-xs text-slate-600">none: {red.none || 0} · partial: {red.partial || 0} · removed: {red.removed || 0}</p>
+                      <p className="mt-1 break-all font-mono-data text-[10px] text-slate-400">{v1.redaction_manifest?.manifest_sha256}</p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Integrity seals</p>
+                      <p className="mt-1 break-all font-mono-data text-[10px] text-slate-500"><Hash className="mr-1 inline h-3 w-3" />packet: {v1.integrity?.packet_sha256}</p>
+                      <p className="mt-0.5 break-all font-mono-data text-[10px] text-slate-500"><Hash className="mr-1 inline h-3 w-3" />chain root: {v1.hash_chain_root}</p>
+                    </div>
+                  </div>
+
+                  <p className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Explicit non-claims</p>
+                  <ul className="mt-1 list-inside list-disc text-xs text-slate-600">
+                    {(v1.non_claims || []).map((x, i) => <li key={i}>{x}</li>)}
+                  </ul>
+                </div>
+              );
+            })()}
+
             {/* Authorization & scope */}
             <div className="grid gap-3 text-sm sm:grid-cols-2">
               <div className="rounded-md border border-slate-200 p-3">
