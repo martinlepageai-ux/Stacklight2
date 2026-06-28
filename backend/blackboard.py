@@ -47,6 +47,138 @@ CONFIDENCE_CLASSES = ["replay_verified", "signed_only", "witnessed", "operator_r
 CLAIM_KEYS = ["verified", "design_partner", "roadmap", "not_claimed"]
 EMPTY_CLAIM = {"verified": [], "design_partner": [], "roadmap": [], "not_claimed": []}
 
+# --- blackboard-current-docs 2026-06-28 governance contract ---
+RISK_DIMENSIONS = ["data_sensitivity", "decision_impact", "autonomy", "vendor_maturity", "prohibited_practice"]
+CLAIM_CLASSES = ["verified", "claimed", "inferred", "stale", "missing", "blocked", "not_claimed"]
+PACKET_SCHEMA_VERSION = "if.blackboard.proof_packet.v1"
+REDACTION_STATES = ["none", "partial", "removed"]
+DEFAULT_NON_CLAIMS = [
+    "Receipt proves artifact bytes and binding metadata, not semantic correctness.",
+    "Risk score is a reference calculation, not a production approval decision.",
+]
+DEFAULT_CLOSEOUT_CLAIMS = [
+    {"claim": "Agent completed task", "class": "missing"},
+    {"claim": "Work was semantically correct", "class": "not_claimed"},
+]
+
+
+def evaluate_risk(inputs: dict) -> dict:
+    """Transparent five-dimension risk score. Reference calculation, not an approval."""
+    vals = {d: max(0, min(5, int(inputs.get(d, 0) or 0))) for d in RISK_DIMENSIONS}
+    ds, di, au, vm, pp = (vals["data_sensitivity"], vals["decision_impact"], vals["autonomy"],
+                          vals["vendor_maturity"], vals["prohibited_practice"])
+    raw = ds + di + au + (5 - vm) + pp  # 0..25
+    score = round(raw / 25 * 100)
+    if pp >= 3:
+        tier = "Prohibited"
+    elif score >= 75:
+        tier = "Critical"
+    elif score >= 50:
+        tier = "High"
+    elif score >= 25:
+        tier = "Medium"
+    else:
+        tier = "Low"
+    route = {
+        "Low": "Auto-approved",
+        "Medium": "Compliance review required",
+        "High": "Legal/Security review required",
+        "Critical": "Legal/Security review required",
+        "Prohibited": "Blocked — prohibited practice",
+    }[tier]
+    posture = ["EU AI Act", "NIST AI RMF"] if tier in ("Medium", "High", "Critical", "Prohibited") else []
+    return {
+        "dimensions": vals,
+        "risk_score": score,
+        "risk_tier": tier,
+        "approval_route": route,
+        "regulatory_posture": posture,
+        "review_required": tier in ("Medium", "High", "Critical", "Prohibited"),
+        "evaluated_at": now_iso(),
+        "formula_version": "if.blackboard.risk.v1",
+    }
+
+
+def classify_statement(text: str, evidence_ref: str = "", verified: bool = False) -> str:
+    """Claim-boundary classifier — semantic correctness is never automatic."""
+    t = (text or "").strip().lower()
+    if not t:
+        return "missing"
+    if verified:
+        return "verified"
+    if any(w in t for w in ["blocked", "cannot", "failed", "pending review", "awaiting"]):
+        return "blocked"
+    if any(w in t for w in ["stale", "outdated", "out of date", "deprecated"]):
+        return "stale"
+    if any(w in t for w in ["maybe", "probably", "likely", "assume", "appears", "seems", "i think"]):
+        return "inferred"
+    if evidence_ref:
+        return "claimed"
+    return "claimed"
+
+
+def task_closeout_template(task: dict) -> dict:
+    risk = task.get("risk") or {}
+    review_required = bool(risk.get("review_required"))
+    return {
+        "template_id": "task_closeout.v1",
+        "required_fields": ["result", "outcome", "evidence_refs_or_non_claims"],
+        "evidence_checklist": [
+            "At least one evidence reference OR explicit non-claim",
+            "Reviewer decision recorded when review is required",
+        ],
+        "default_claims": DEFAULT_CLOSEOUT_CLAIMS,
+        "missing_field_policy": ("Missing claims default to 'missing' or 'not_claimed'; "
+                                 "task.closed is blocked until evidence or non-claims are explicit."),
+        "review_required": review_required,
+        "non_claims": DEFAULT_NON_CLAIMS,
+    }
+
+
+def validate_closeout(task: dict, filled: dict) -> dict:
+    """Mechanical closeout gate. Returns blockers, default claims and review trigger."""
+    blockers = []
+    warnings = []
+    risk = task.get("risk") or {}
+    review_required = bool(risk.get("review_required"))
+    approved = (task.get("approval") or {}).get("decision") == "approved"
+    if review_required and not approved:
+        blockers.append({"code": "review.required",
+                         "message": f"Assign reviewer before closeout for {risk.get('risk_tier', 'Medium')} risk."})
+    evidence_refs = filled.get("evidence_refs") or []
+    non_claims = filled.get("non_claims") or []
+    artifacts = task.get("artifact_refs", [])
+    if not evidence_refs and not artifacts and not non_claims:
+        blockers.append({"code": "evidence.missing",
+                         "message": "Attach evidence or declare explicit non-claims before closeout."})
+    if not (filled.get("result") or "").strip():
+        blockers.append({"code": "result.missing", "message": "Result is required for closeout."})
+    status = "blocked" if blockers else "ok"
+    return {
+        "template_id": "task_closeout.v1",
+        "status": status,
+        "blockers": blockers,
+        "warnings": warnings,
+        "default_claims": DEFAULT_CLOSEOUT_CLAIMS,
+        "review_required": review_required,
+        "next_required_evidence": [b["message"] for b in blockers],
+    }
+
+
+SMART_TEMPLATES = [
+    {"template_id": "search.v1", "title": "Search", "purpose": "Discovery only; hydrate from event truth before proof."},
+    {"template_id": "new_task.v1", "title": "New task", "purpose": "Register a governed work item with intent and DoD."},
+    {"template_id": "session_bind.v1", "title": "Session bind", "purpose": "Bind work to a provenance-tracked session."},
+    {"template_id": "evidence_attach.v1", "title": "Evidence attach", "purpose": "Attach logs/docs/receipts; sanitize before reuse."},
+    {"template_id": "checkpoint.v1", "title": "Checkpoint", "purpose": "Record progress, last-verified, next step or trap."},
+    {"template_id": "risk.v1", "title": "Risk evaluation", "purpose": "Five-dimension risk score and approval routing."},
+    {"template_id": "approval.v1", "title": "Approval", "purpose": "Record reviewer decision, conditions and checklist."},
+    {"template_id": "regulatory_update.v1", "title": "Regulatory update", "purpose": "Update evidence posture (not legal advice)."},
+    {"template_id": "access_log.v1", "title": "Access log", "purpose": "Who viewed, exported, approved or changed."},
+    {"template_id": "proof_packet.v1", "title": "Proof Packet", "purpose": "Deterministic export with hash-chain root and non-claims."},
+    {"template_id": "task_closeout.v1", "title": "Task closeout", "purpose": "Blocked until evidence or non-claims are explicit."},
+]
+
 
 # ---------------- helpers ----------------
 def now_iso() -> str:
@@ -431,6 +563,9 @@ async def core_create_task(org_id, actor, body: dict) -> dict:
         "artifact_refs": [],
         "session_ids": [],
         "closeout": None,
+        "risk": None,
+        "approval": None,
+        "claims": [],
         "claim_boundary": {k: [] for k in CLAIM_KEYS},
         "confidence_overrides": {},
         "harness": {
@@ -449,6 +584,8 @@ async def core_create_task(org_id, actor, body: dict) -> dict:
     }
     await append_event(org_id, "task", "task.created", actor,
                        {"title": task["title"], "priority": task["priority"]}, task_id=task_id)
+    await append_event(org_id, "task", "governance.asset.registered", actor,
+                       {"asset_id": task_id, "title": task["title"]}, task_id=task_id)
     if body.get("session_id"):
         await _bind(org_id, actor, task, body["session_id"])
     await save_task(task)
@@ -543,50 +680,100 @@ async def core_resolve_signal(org_id, actor, task_id, signal_id, resolution=""):
     return await save_task(task)
 
 
-async def core_add_artifact(org_id, actor, task_id, kind, ref, label=""):
+async def core_add_artifact(org_id, actor, task_id, kind, ref, label="", redaction="none"):
     task = await get_task_or_404(org_id, task_id)
     art = {
         "id": uid("art"),
         "kind": kind if kind in ARTIFACT_KINDS else "other",
         "ref": ref,
         "label": label or ref,
+        "redaction": redaction if redaction in REDACTION_STATES else "none",
         "ts": now_iso(),
         "actor": actor,
     }
     task.setdefault("artifact_refs", []).append(art)
-    await append_event(org_id, "task", "task.artifact_added", actor,
-                       {"kind": art["kind"], "ref": ref}, task_id=task_id)
+    await append_event(org_id, "task", "evidence.attached", actor,
+                       {"kind": art["kind"], "ref": ref, "redaction": art["redaction"]}, task_id=task_id)
     return await save_task(task)
 
 
-async def core_closeout(org_id, actor, task_id, result, outcome, evidence_refs=None):
+async def core_closeout(org_id, actor, task_id, result, outcome, evidence_refs=None, non_claims=None):
     if outcome not in OUTCOMES:
         raise HTTPException(400, f"Invalid outcome. One of {OUTCOMES}")
     task = await get_task_or_404(org_id, task_id)
     evidence_refs = evidence_refs or []
+    non_claims = non_claims or []
+    filled = {"result": result, "outcome": outcome, "evidence_refs": evidence_refs, "non_claims": non_claims}
+    validation = validate_closeout(task, filled)
+    blocked = validation["status"] == "blocked"
     closed_at = now_iso()
     payload = {
-        "task_id": task_id,
-        "result": result,
-        "outcome": outcome,
-        "evidence_refs": evidence_refs,
-        "acceptance_criteria": task.get("acceptance_criteria", []),
-        "closed_at": closed_at,
+        "task_id": task_id, "result": result, "outcome": outcome,
+        "evidence_refs": evidence_refs, "non_claims": non_claims,
+        "acceptance_criteria": task.get("acceptance_criteria", []), "closed_at": closed_at,
     }
     result_hash = sha256_hex(payload)
     task["result"] = result
-    task["status"] = "done"
     task["closeout"] = {
         "result": result,
         "outcome": outcome,
         "evidence_refs": evidence_refs,
+        "non_claims": non_claims or list(DEFAULT_NON_CLAIMS),
         "result_hash": result_hash,
+        "closeout_status": validation["status"],
+        "closeout_blockers": [b["code"] for b in validation["blockers"]],
+        "blocker_detail": validation["blockers"],
         "closed_by": actor,
         "closed_at": closed_at,
     }
-    await append_event(org_id, "task", "task.closeout", actor,
-                       {"outcome": outcome, "result_hash": result_hash}, task_id=task_id)
+    if not task.get("claims"):
+        task["claims"] = [{"id": uid("clm"), **c} for c in DEFAULT_CLOSEOUT_CLAIMS]
+    if blocked:
+        task["status"] = "in_review"
+        await append_event(org_id, "task", "task.closeout_blocked", actor,
+                           {"blockers": task["closeout"]["closeout_blockers"]}, task_id=task_id)
+    else:
+        task["status"] = "done"
+        await append_event(org_id, "task", "task.closed", actor,
+                           {"outcome": outcome, "result_hash": result_hash}, task_id=task_id)
     return await save_task(task)
+
+
+async def core_record_approval(org_id, actor, task_id, decision, reviewer="", role="",
+                               conditions="", notes="", checklist=None):
+    if decision not in ("approved", "rejected", "needs_changes"):
+        raise HTTPException(400, "decision must be approved | rejected | needs_changes")
+    task = await get_task_or_404(org_id, task_id)
+    task["approval"] = {
+        "decision": decision,
+        "reviewer": reviewer or actor.get("name"),
+        "role": role,
+        "conditions": conditions,
+        "notes": notes,
+        "checklist": checklist or [],
+        "decided_by": actor,
+        "decided_at": now_iso(),
+    }
+    await append_event(org_id, "task", "approval.decided", actor,
+                       {"decision": decision, "reviewer": task["approval"]["reviewer"]}, task_id=task_id)
+    await append_event(org_id, "task", "access.logged", actor,
+                       {"action": "approval", "decision": decision}, task_id=task_id)
+    return await save_task(task)
+
+
+async def core_evaluate_risk(org_id, actor, task_id, risk_inputs):
+    task = await get_task_or_404(org_id, task_id)
+    risk = evaluate_risk(risk_inputs or {})
+    task["risk"] = risk
+    if risk.get("regulatory_posture"):
+        task["regulatory_posture"] = risk["regulatory_posture"]
+    await append_event(org_id, "task", "risk.evaluated", actor,
+                       {"risk_score": risk["risk_score"], "risk_tier": risk["risk_tier"]}, task_id=task_id)
+    if risk.get("review_required"):
+        await append_event(org_id, "task", "approval.requested", actor,
+                           {"route": risk["approval_route"], "tier": risk["risk_tier"]}, task_id=task_id)
+    await save_task(task)
+    return risk
 
 
 async def _bind(org_id, actor, task: dict, session_id: str):
